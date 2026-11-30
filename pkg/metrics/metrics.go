@@ -1,0 +1,55 @@
+// Package metrics holds the server's Prometheus metrics, following the
+// homelab's shared service metrics.
+package metrics
+
+import (
+	"fmt"
+
+	"github.com/prometheus/client_golang/prometheus"
+	versioncollector "github.com/prometheus/client_golang/prometheus/collectors/version"
+	"github.com/prometheus/common/version"
+)
+
+// Activities: the fixed list of things the service does.
+const (
+	Serve         = "serve"
+	CalendarFetch = "calendar_fetch"
+	PhotoList     = "photo_list"
+)
+
+var activities = map[string]bool{Serve: true, CalendarFetch: true, PhotoList: true}
+
+var lastActivity = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+	Name: "service_last_activity_timestamp_seconds",
+	Help: "When the service last did each part of its job, as a Unix time.",
+}, []string{"activity"})
+
+// Wakes counts frame requests by frame and wake reason. Frames are a small,
+// fixed set from config.
+var Wakes = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "photo_frame_server_wakes_total",
+	Help: "Frame image requests, by frame and wake reason (button or timer).",
+}, []string{"frame", "reason"})
+
+func init() {
+	if version.Version == "" { // go run, or no -ldflags
+		version.Version = "dev"
+	}
+	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes)
+}
+
+// Activity records that an activity just succeeded. It panics on a name not
+// in the fixed list, which is a programming error.
+func Activity(name string) {
+	if !activities[name] {
+		panic(fmt.Sprintf("metrics: unknown activity %q", name))
+	}
+	lastActivity.WithLabelValues(name).SetToCurrentTime()
+}
+
+// InitFrame creates the wake counters for a frame so rate() works from the
+// start.
+func InitFrame(frame string) {
+	Wakes.WithLabelValues(frame, "button")
+	Wakes.WithLabelValues(frame, "timer")
+}
