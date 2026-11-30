@@ -56,6 +56,8 @@ hooks:
 build:
 	$(GOBUILD) -o $(BINARY) $(PKG)
 
+# race needs cgo on linux. So we enable here, narrowly
+test: CGO_ENABLED=1
 test:
 	go test -race ./...
 
