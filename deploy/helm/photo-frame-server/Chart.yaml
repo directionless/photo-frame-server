@@ -1,0 +1,7 @@
+apiVersion: v2
+name: photo-frame-server
+description: Serves photos and calendar screens to e-paper picture frames.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/directionless/photo-frame-server

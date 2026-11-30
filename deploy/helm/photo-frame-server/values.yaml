@@ -1,0 +1,39 @@
+image:
+  repository: ghcr.io/directionless/photo-frame-server
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# The whole config file lives in one Secret you create yourself (it holds
+# calendar URLs and frame tokens). Key config.yaml.
+config:
+  existingSecret: ""
+  key: config.yaml
+
+# Photo folders, mounted read-only. Each mountPath must match a frame's
+# `photos:` path in the config.
+#   - name: family
+#     mountPath: /photos/family
+#     volume:
+#       nfs:
+#         server: nas.example.lan
+#         path: /volume1/photos/family
+photoVolumes: []
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# For example, scrape annotations if your Prometheus uses them.
+podAnnotations: {}
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

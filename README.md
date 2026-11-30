@@ -1,1 +1,104 @@
-# Photo Frames
+# photo-frame-server
+
+A small server for e-paper picture frames. It shows photos from a folder and
+switches to a calendar when you press the frame's button:
+
+- **Photos** change on a schedule (hourly, daily, or any cron rules), in a
+  shuffled order that shows every photo before repeating.
+- **Button**: photo → today's schedule → the week → back to photos.
+- **After 5 minutes** without a press, the frame returns to the photo it was
+  showing.
+
+The server keeps no state. Each frame carries its own place in the cycle in the
+ETag it sends back, and the server pushes the frame's timezone and wake
+schedule to it, so the next fetch happens when the server expects.
+
+Design: [docs/superpowers/specs/2026-11-29-frame-server-design.md](docs/superpowers/specs/2026-11-29-frame-server-design.md).
+
+## Supported frames
+
+- Seeed reTerminal E1002 (800×480, 6-color) running
+  [esp32-photoframe](https://github.com/aitjcize/esp32-photoframe) with the
+  `X-Rotation-Trigger` patch
+  ([aitjcize/esp32-photoframe#171](https://github.com/aitjcize/esp32-photoframe/pull/171)).
+  Stock firmware works for photos, but its button can't change modes.
+
+## Setting up a frame
+
+In the frame's web UI:
+
+1. Rotation mode: **URL**.
+2. Image URL: `https://<server>/frame/<name>`, where `<name>` is the frame's
+   name in the config.
+3. Custom HTTP header: key `X-Frame-Token`, value the frame's `token` from the
+   config.
+
+That's all. On its first fetch the server sets the frame's timezone, turns on
+auto-rotate and sets its schedule.
+
+## Config
+
+One YAML file, with secrets in it (calendar URLs, frame tokens), so keep the
+real one out of git. See [config.example.yaml](config.example.yaml).
+
+- `photo_schedule`: when the photo changes, in the firmware's cron syntax
+  (`minute hour day-of-week`), up to 6 rules. `["0 * *"]` is hourly,
+  `["0 7 *"]` daily at 7:00, `["0 7-22 *"]` hourly during the day.
+- `photos`: a folder of JPEG and PNG files, subfolders included. HEIC is not
+  supported; convert when syncing.
+- `calendars`: Google Calendar "Secret address in iCal format" URLs (calendar
+  settings → Integrate calendar).
+
+Check a config without starting the server:
+
+```bash
+photo-frame-server -config config.yaml -check-config
+```
+
+## Emulator
+
+With `emulator: true`, `https://<server>/emulator/<name>` shows a frame in the
+browser with its button, a simulated clock ("Next scheduled wake", "+5 min")
+and a portrait switch. It runs the same code path as a real frame. It has no
+login; keep the server on your LAN.
+
+## Running it
+
+Releases have binaries and a container image,
+`ghcr.io/directionless/photo-frame-server`. Endpoints: `/frame/<name>`,
+`/emulator/<name>`, `/healthz`, `/metrics` (Prometheus).
+
+### Helm
+
+The chart is in [deploy/helm/photo-frame-server](deploy/helm/photo-frame-server).
+Create a Secret with the config file, then point the chart at it and mount the
+photo folders at the paths the config uses:
+
+```bash
+kubectl create secret generic photo-frame-config --from-file=config.yaml
+```
+
+```yaml
+config:
+  existingSecret: photo-frame-config
+photoVolumes:
+  - name: family
+    mountPath: /photos/family
+    volume:
+      nfs:
+        server: nas.lan
+        path: /volume1/photos/family
+```
+
+## Development
+
+```bash
+go test ./...
+```
+
+Calendar screens have golden images in `pkg/render/testdata/golden`;
+regenerate them after an intended layout change with:
+
+```bash
+go test ./pkg/render/ -run TestGolden -update
+```
