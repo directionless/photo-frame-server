@@ -27,6 +27,7 @@ type testFeed struct {
 	body  []byte
 	fail  atomic.Int32 // non-zero: respond with this status
 	count atomic.Int32
+	delay atomic.Int64 // nanoseconds to wait before answering
 }
 
 func newFeed(t *testing.T, file string) (*testFeed, *httptest.Server) {
@@ -38,6 +39,13 @@ func newFeed(t *testing.T, file string) (*testFeed, *httptest.Server) {
 	f := &testFeed{body: b}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.count.Add(1)
+		if d := time.Duration(f.delay.Load()); d > 0 {
+			select {
+			case <-time.After(d):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if code := f.fail.Load(); code != 0 {
 			http.Error(w, "nope", int(code))
 			return
@@ -193,8 +201,84 @@ func TestStaleOnError(t *testing.T) {
 	if !ok || len(again) != len(first) {
 		t.Errorf("after error: ok=%v, %d events, want stale copy of %d", ok, len(again), len(first))
 	}
-	if n := f.count.Load(); n != 2 {
-		t.Errorf("%d requests, want a refetch after the TTL", n)
+	waitFor(t, func() bool { return f.count.Load() == 2 }, "a refetch after the TTL")
+}
+
+func waitFor(t *testing.T, cond func() bool, what string) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Errorf("timed out waiting for %s", what)
+}
+
+func TestStaleWhileRevalidate(t *testing.T) {
+	f, srv := newFeed(t, "testdata/family.ics")
+	s := NewSource([]string{srv.URL}, ny, srv.Client())
+	clock := time.Now()
+	s.now = func() time.Time { return clock }
+	first, _ := s.Events(context.Background(), nov(1, 0, 0), nov(30, 0, 0))
+	f.delay.Store(int64(2 * time.Second))
+	clock = clock.Add(10 * time.Minute)
+	start := time.Now()
+	evs, ok := s.Events(context.Background(), nov(1, 0, 0), nov(30, 0, 0))
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("stale feed blocked the caller for %v", took)
+	}
+	if !ok || len(evs) != len(first) {
+		t.Errorf("ok=%v, %d events, want the stale %d", ok, len(evs), len(first))
+	}
+	// While the refresh is still downloading, callers keep getting the stale copy.
+	time.Sleep(50 * time.Millisecond)
+	start = time.Now()
+	s.Events(context.Background(), nov(1, 0, 0), nov(30, 0, 0))
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("caller during a refresh blocked for %v", took)
+	}
+	waitFor(t, func() bool { return f.count.Load() == 2 }, "a background refresh")
+}
+
+func TestHangingFeedTimesOut(t *testing.T) {
+	old := fetchTimeout
+	fetchTimeout = 200 * time.Millisecond
+	defer func() { fetchTimeout = old }()
+	f, srv := newFeed(t, "testdata/family.ics")
+	f.delay.Store(int64(5 * time.Second))
+	s := NewSource([]string{srv.URL}, ny, srv.Client())
+	start := time.Now()
+	_, ok := s.Events(context.Background(), nov(1, 0, 0), nov(30, 0, 0))
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("hanging feed blocked for %v", took)
+	}
+	if ok {
+		t.Error("ok from a feed that never answered")
+	}
+}
+
+func TestFeedsFetchInParallel(t *testing.T) {
+	a, as := newFeed(t, "testdata/family.ics")
+	b, bs := newFeed(t, "testdata/work.ics")
+	a.delay.Store(int64(400 * time.Millisecond))
+	b.delay.Store(int64(400 * time.Millisecond))
+	s := NewSource([]string{as.URL, bs.URL}, ny, as.Client())
+	start := time.Now()
+	if _, ok := s.Events(context.Background(), nov(1, 0, 0), nov(30, 0, 0)); !ok {
+		t.Fatal("not ok")
+	}
+	if took := time.Since(start); took > 700*time.Millisecond {
+		t.Errorf("two 400 ms feeds took %v: fetched one after the other", took)
+	}
+}
+
+func TestCancelledRequestStillFetches(t *testing.T) {
+	_, srv := newFeed(t, "testdata/family.ics")
+	s := NewSource([]string{srv.URL}, ny, srv.Client())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, ok := s.Events(ctx, nov(1, 0, 0), nov(30, 0, 0)); !ok {
+		t.Error("a cancelled frame request marked the feed failed")
 	}
 }
 

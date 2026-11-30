@@ -21,6 +21,10 @@ const TTL = 5 * time.Minute
 
 const maxFeedBytes = 16 << 20
 
+// fetchTimeout bounds one feed download, whatever the HTTP client allows: a
+// frame's request waits on the first fetch of a feed.
+var fetchTimeout = 8 * time.Second
+
 // Source merges one or more ICS feeds. It is safe for concurrent use.
 type Source struct {
 	loc    *time.Location
@@ -33,11 +37,12 @@ type feed struct {
 	index int
 	url   string // secret: never logged
 
-	mu      sync.Mutex // held during a fetch, so concurrent callers share it
-	events  []*ical.Event
-	fetched time.Time // last successful fetch
-	tried   time.Time // last attempt
-	ok      bool      // fetched successfully at least once
+	mu         sync.Mutex // held during a first fetch, so concurrent callers share it
+	events     []*ical.Event
+	fetched    time.Time // last successful fetch
+	tried      time.Time // last attempt
+	ok         bool      // fetched successfully at least once
+	refreshing bool      // a background refresh is running
 }
 
 // NewSource returns a Source for the given feed URLs. Events are returned in
@@ -51,17 +56,28 @@ func NewSource(urls []string, loc *time.Location, client *http.Client) *Source {
 }
 
 // Events returns events overlapping [from, to), sorted by start, merged across
-// feeds. A feed that fails to fetch is served from its last good copy. ok is
-// false if some feed has never been fetched successfully.
-func (s *Source) Events(ctx context.Context, from, to time.Time) ([]Event, bool) {
+// feeds. Feeds are fetched in parallel. A feed with a copy older than the TTL
+// is served from that copy while it refreshes in the background; a failed
+// fetch keeps the last good copy. ok is false if some feed has never been
+// fetched successfully. Fetches are not tied to ctx: a frame that hangs up
+// must not mark a feed failed.
+func (s *Source) Events(_ context.Context, from, to time.Time) ([]Event, bool) {
+	loaded := make([][]*ical.Event, len(s.feeds))
+	good := make([]bool, len(s.feeds))
+	var wg sync.WaitGroup
+	for i, f := range s.feeds {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			loaded[i], good[i] = s.load(f)
+		}()
+	}
+	wg.Wait()
 	ok := true
 	var out []Event
-	for _, f := range s.feeds {
-		evs, good := s.load(ctx, f)
-		if !good {
-			ok = false
-		}
-		out = append(out, expand(evs, s.loc, from, to)...)
+	for i := range s.feeds {
+		ok = ok && good[i]
+		out = append(out, expand(loaded[i], s.loc, from, to)...)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if !out[i].Start.Equal(out[j].Start) {
@@ -72,22 +88,56 @@ func (s *Source) Events(ctx context.Context, from, to time.Time) ([]Event, bool)
 	return out, ok
 }
 
-func (s *Source) load(ctx context.Context, f *feed) ([]*ical.Event, bool) {
+func (s *Source) load(f *feed) ([]*ical.Event, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := s.now()
 	if now.Sub(f.tried) < TTL {
 		return f.events, f.ok
 	}
+	if f.ok { // serve the stale copy, refresh behind it
+		if !f.refreshing {
+			f.refreshing = true
+			go s.refresh(f)
+		}
+		return f.events, true
+	}
+	s.update(f, now) // nothing to serve yet: wait for the first fetch
+	return f.events, f.ok
+}
+
+// refresh fetches f in the background without holding its lock, so callers
+// keep getting the stale copy meanwhile.
+func (s *Source) refresh(f *feed) {
+	now := s.now()
+	evs, err := s.download(f.url)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s.apply(f, now, evs, err)
+	f.refreshing = false
+}
+
+// update fetches f while the caller holds f.mu.
+func (s *Source) update(f *feed, now time.Time) {
+	evs, err := s.download(f.url)
+	s.apply(f, now, evs, err)
+}
+
+func (s *Source) download(url string) ([]*ical.Event, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+	defer cancel()
+	return s.fetch(ctx, url)
+}
+
+// apply records a fetch result; the caller holds f.mu.
+func (s *Source) apply(f *feed, now time.Time, evs []*ical.Event, err error) {
 	f.tried = now
-	evs, err := s.fetch(ctx, f.url)
 	if err != nil {
 		slog.Warn("calendar feed fetch failed", "feed", f.index, "err", err, "have_stale", f.ok)
-		return f.events, f.ok
+		return
 	}
 	f.events, f.fetched, f.ok = evs, now, true
 	metrics.Activity(metrics.CalendarFetch)
-	return f.events, true
 }
 
 func (s *Source) fetch(ctx context.Context, url string) ([]*ical.Event, error) {
