@@ -3,7 +3,9 @@ package mode
 import (
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -76,4 +78,19 @@ func DecodeETag(etag string) State {
 	}
 	copy(s.Content[:], p[21:])
 	return s
+}
+
+// LogValue shows a State's fields in logs, for -debug.
+func (s State) LogValue() slog.Value {
+	attrs := []slog.Attr{slog.Bool("valid", s.Valid), slog.String("mode", s.Mode.String())}
+	if !s.TimeoutAt.IsZero() {
+		attrs = append(attrs, slog.Time("timeout_at", s.TimeoutAt))
+	}
+	return slog.GroupValue(append(attrs,
+		slog.Uint64("pos", uint64(s.Pos)),
+		slog.String("seed", fmt.Sprintf("%08x", s.Seed)),
+		slog.String("list_hash", fmt.Sprintf("%08x", s.ListHash)),
+		slog.String("config_hash", fmt.Sprintf("%08x", s.ConfigHash)),
+		slog.String("content", fmt.Sprintf("%x", s.Content)),
+	)...)
 }

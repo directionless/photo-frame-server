@@ -174,7 +174,7 @@ The server decides what the frame's settings should be and pushes them in
 - **Push only on change.** The ETag holds a hash of the settings last pushed;
   the server pushes when what it wants differs. A config edit (new schedule or
   timezone) reaches the frame on its next fetch.
-- So setting up a frame is only: URL mode, the image URL, and the token header.
+- So setting up a frame is only: URL mode, the image URL, and the access token.
   Timezone and schedule come from the server.
 
 ### Wake-reason detection (esp32-photoframe)
@@ -271,7 +271,7 @@ frames:
   living-room:
     type: esp32-photoframe     # which frontend (firmware)
     device: reterminal-e1002   # which hardware: size and palette
-    token: "…"                 # value of the frame's X-Frame-Token header
+    token: "…"                 # the frame's Access Token (sent as Authorization: Bearer)
     timezone: America/New_York # pushed to the frame; used for its schedule and the calendar
     photo_schedule: ["0 * *"]  # when the photo changes (firmware cron rules)
     photos: /photos/family

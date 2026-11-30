@@ -29,7 +29,7 @@ spec:
         - name: server
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["-config", "/etc/photo-frame-server/{{ .Values.config.key }}"]
+          args: ["-config", "/etc/photo-frame-server/{{ .Values.config.key }}"{{ if .Values.debug }}, "-debug"{{ end }}]
           {{- with .Values.goMemLimit }}
           env:
             - name: GOMEMLIMIT

@@ -27,6 +27,10 @@ service:
 # For example, scrape annotations if your Prometheus uses them.
 podAnnotations: {}
 
+# Log every request in full (-debug). For setting up a frame, not for
+# everyday use.
+debug: false
+
 # Go's soft memory limit; keep it below resources.limits.memory.
 goMemLimit: 200MiB
 

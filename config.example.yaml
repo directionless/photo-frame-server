@@ -18,8 +18,8 @@ frames:
     type: esp32-photoframe
     # Which hardware: sets the screen size and colors.
     device: reterminal-e1002
-    # The frame sends this in its X-Frame-Token header (set as the custom
-    # HTTP header in the frame's settings).
+    # The frame's Access Token setting. The frame sends it as
+    # "Authorization: Bearer <token>".
     token: "replace-me-living-room-token"
     # IANA time zone. Pushed to the frame; used for its schedule and the
     # calendar.

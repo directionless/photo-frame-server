@@ -81,7 +81,7 @@ func TestHealthz(t *testing.T) {
 
 func TestMetrics(t *testing.T) {
 	srv := server(t, false)
-	if resp, _ := fetch(t, srv, "/frame/x", map[string]string{"X-Frame-Token": "tok"}); resp.StatusCode != 200 {
+	if resp, _ := fetch(t, srv, "/frame/x", map[string]string{"Authorization": "Bearer tok"}); resp.StatusCode != 200 {
 		t.Fatalf("frame fetch: %d", resp.StatusCode)
 	}
 	_, body := fetch(t, srv, "/metrics", nil)
@@ -124,5 +124,30 @@ func TestCheckConfig(t *testing.T) {
 	}
 	if code := run(nil, &out, &errOut); code == 0 {
 		t.Error("no -config: exit 0")
+	}
+}
+
+func TestDebugLogging(t *testing.T) {
+	cfg, err := config.Load(writeConfig(t, false, "America/New_York"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, debug := range []bool{false, true} {
+		var buf bytes.Buffer
+		logger := newLogger(&buf, debug)
+		h, err := handler(cfg, http.DefaultClient, logger, debug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(h)
+		fetch(t, srv, "/frame/x", map[string]string{"Authorization": "Bearer tok"})
+		srv.Close()
+		if got := strings.Contains(buf.String(), "http request"); got != debug {
+			t.Errorf("debug=%v: request logged %v:\n%s", debug, got, buf.String())
+		}
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"-debug", "-config", "../../config.example.yaml", "-check-config"}, &out, &errOut); code != 0 {
+		t.Errorf("-debug: exit %d, %s", code, errOut.String())
 	}
 }

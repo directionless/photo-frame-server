@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"image"
 	"image/jpeg"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,26 +217,36 @@ func TestFolderChangeReshuffles(t *testing.T) {
 func TestHandlerAuth(t *testing.T) {
 	f, _ := testFrame(t)
 	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
-	do := func(path, token string) *httptest.ResponseRecorder {
+	do := func(path, header, value string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		if token != "" {
-			req.Header.Set("X-Frame-Token", token)
+		if header != "" {
+			req.Header.Set(header, value)
 		}
 		req.Header.Set("X-Rotation-Trigger", "schedule")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
 	}
-	if rec := do("/frame/den", "wrong"); rec.Code != http.StatusUnauthorized {
-		t.Errorf("wrong token: %d", rec.Code)
+	for _, c := range []struct{ name, header, value string }{
+		{"wrong token", "Authorization", "Bearer wrong"},
+		{"no token", "", ""},
+		{"empty bearer", "Authorization", "Bearer "},
+		{"bare token", "Authorization", "sekrit"},
+		{"other scheme", "Authorization", "Basic sekrit"},
+		{"old custom header", "X-Frame-Token", "sekrit"},
+	} {
+		if rec := do("/frame/den", c.header, c.value); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: %d", c.name, rec.Code)
+		}
 	}
-	if rec := do("/frame/den", ""); rec.Code != http.StatusUnauthorized {
-		t.Errorf("no token: %d", rec.Code)
-	}
-	if rec := do("/frame/attic", "sekrit"); rec.Code != http.StatusNotFound {
+	if rec := do("/frame/attic", "Authorization", "Bearer sekrit"); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown frame: %d", rec.Code)
 	}
-	rec := do("/frame/den", "sekrit")
+	// The scheme is case-insensitive (RFC 7235).
+	if rec := do("/frame/den", "Authorization", "bearer sekrit"); rec.Code != http.StatusOK {
+		t.Errorf("lowercase scheme: %d", rec.Code)
+	}
+	rec := do("/frame/den", "Authorization", "Bearer sekrit")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("right token: %d %s", rec.Code, rec.Body)
 	}
@@ -253,7 +265,7 @@ func TestHandlerPortrait(t *testing.T) {
 	f, _ := testFrame(t)
 	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
 	req := httptest.NewRequest(http.MethodGet, "/frame/den", nil)
-	req.Header.Set("X-Frame-Token", "sekrit")
+	req.Header.Set("Authorization", "Bearer sekrit")
 	req.Header.Set("X-Display-Orientation", "portrait")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -263,5 +275,31 @@ func TestHandlerPortrait(t *testing.T) {
 	}
 	if b := img.Bounds(); b.Dx() != 480 || b.Dy() != 800 {
 		t.Errorf("portrait photo %v", b)
+	}
+}
+
+func TestHandlerDebugLogsState(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	f, _ := testFrame(t)
+	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
+	get := func(trigger, etag string) string {
+		req := httptest.NewRequest(http.MethodGet, "/frame/den", nil)
+		req.Header.Set("Authorization", "Bearer sekrit")
+		req.Header.Set("X-Rotation-Trigger", trigger)
+		req.Header.Set("If-None-Match", etag)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Header().Get("ETag")
+	}
+	get("rotate_button", get("schedule", ""))
+	out := buf.String()
+	for _, want := range []string{"frame state", "prev.valid=false", "prev.mode=photo", "next.mode=today", "next.timeout_at="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q:\n%s", want, out)
+		}
 	}
 }

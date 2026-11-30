@@ -30,8 +30,8 @@ In the frame's web UI:
 1. Rotation mode: **URL**.
 2. Image URL: `https://<server>/frame/<name>`, where `<name>` is the frame's
    name in the config.
-3. Custom HTTP header: key `X-Frame-Token`, value the frame's `token` from the
-   config.
+3. Access Token: the frame's `token` from the config. The frame sends it as
+   `Authorization: Bearer <token>`. Leave the custom HTTP header empty.
 
 That's all. On its first fetch the server sets the frame's timezone, turns on
 auto-rotate and sets its schedule.
@@ -54,6 +54,18 @@ Check a config without starting the server:
 ```bash
 photo-frame-server -config config.yaml -check-config
 ```
+
+## Debugging
+
+`-debug` logs every HTTP request and response with all their headers
+(the token redacted), and each frame fetch's state before and after, decoded
+from the ETag. It's for setting up a frame: leave it off in production.
+
+```bash
+photo-frame-server -config config.yaml -debug
+```
+
+In the Helm chart, set `debug: true`.
 
 ## Emulator
 

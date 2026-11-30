@@ -22,6 +22,7 @@ import (
 
 	"github.com/directionless/photo-frame-server/pkg/calendar"
 	"github.com/directionless/photo-frame-server/pkg/config"
+	"github.com/directionless/photo-frame-server/pkg/debuglog"
 	"github.com/directionless/photo-frame-server/pkg/device"
 	"github.com/directionless/photo-frame-server/pkg/frontend/emulator"
 	"github.com/directionless/photo-frame-server/pkg/frontend/esp32"
@@ -40,6 +41,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "path to the YAML config file (required)")
 	check := fs.Bool("check-config", false, "validate the config and exit")
+	debug := fs.Bool("debug", false, "log every HTTP request and response, headers included, and each frame's decoded state (not for production)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -58,16 +60,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	logger := slog.New(slog.NewTextHandler(stderr, nil))
+	logger := newLogger(stderr, *debug)
 	slog.SetDefault(logger)
-	mux, err := newMux(cfg, &http.Client{Timeout: 30 * time.Second})
+	h, err := handler(cfg, &http.Client{Timeout: 30 * time.Second}, logger, *debug)
 	if err != nil {
 		slog.Error("setup failed", "err", err)
 		return 1
 	}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           mux,
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -76,7 +78,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	slog.Info("listening", "addr", cfg.Listen, "version", version.Version, "frames", len(cfg.Frames), "emulator", cfg.Emulator)
+	slog.Info("listening", "addr", cfg.Listen, "version", version.Version, "frames", len(cfg.Frames), "emulator", cfg.Emulator, "debug", *debug)
 	select {
 	case err := <-errc:
 		slog.Error("server stopped", "err", err)
@@ -90,6 +92,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func newLogger(w io.Writer, debug bool) *slog.Logger {
+	level := slog.LevelInfo
+	if debug {
+		level = slog.LevelDebug
+	}
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: level}))
+}
+
+// handler is the server's whole HTTP handler; with debug, every request is
+// logged in full.
+func handler(cfg *config.Config, client *http.Client, logger *slog.Logger, debug bool) (http.Handler, error) {
+	mux, err := newMux(cfg, client)
+	if err != nil || !debug {
+		return mux, err
+	}
+	return debuglog.Wrap(mux, logger), nil
 }
 
 // newMux builds the HTTP routes for a loaded config. Frames that share a

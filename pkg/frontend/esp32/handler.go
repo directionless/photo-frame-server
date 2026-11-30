@@ -5,16 +5,25 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/metrics"
+	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/screens"
 )
 
-// TokenHeader carries the frame's shared secret, set as the custom HTTP
-// header in the frame's settings.
-const TokenHeader = "X-Frame-Token"
+// bearerToken returns the token from an "Authorization: Bearer <token>"
+// header, which esp32-photoframe sends when its access token is set. The
+// scheme is case-insensitive (RFC 7235).
+func bearerToken(h http.Header) string {
+	scheme, tok, ok := strings.Cut(h.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(tok)
+}
 
 // Handler serves GET /frame/{name}.
 func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]string) http.Handler {
@@ -27,8 +36,8 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 			http.NotFound(w, r)
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(tokens[name])) != 1 {
-			http.Error(w, "bad or missing "+TokenHeader, http.StatusUnauthorized)
+		if tok := bearerToken(r.Header); tok == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(tokens[name])) != 1 {
+			http.Error(w, "bad or missing access token", http.StatusUnauthorized)
 			return
 		}
 		checkSize(r, f, &warned)
@@ -45,6 +54,10 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		h.Set("Cache-Control", "no-store")
 		metrics.Wakes.WithLabelValues(name, wake.String()).Inc()
 		metrics.Activity(metrics.Serve)
+		if slog.Default().Enabled(r.Context(), slog.LevelDebug) {
+			slog.Debug("frame state", "frame", name, "prev", mode.DecodeETag(r.Header.Get("If-None-Match")),
+				"next", mode.DecodeETag(resp.ETag), "config_payload", resp.ConfigPayload)
+		}
 		slog.Info("frame fetch", "frame", name, "wake", wake, "screen", resp.Screen,
 			"status", resp.Status, "push", resp.ConfigPayload != "", "next_wake", resp.NextWake)
 		if resp.Status == http.StatusNotModified {
