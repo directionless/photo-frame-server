@@ -30,8 +30,9 @@ func (m Mode) String() string {
 		return "today"
 	case Week:
 		return "week"
+	default:
+		return "unknown"
 	}
-	return "unknown"
 }
 
 // Wake is why the frame asked for a picture.

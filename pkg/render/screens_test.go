@@ -80,8 +80,8 @@ func golden(t *testing.T, name string, img *image.Paletted) {
 	if err != nil {
 		t.Fatalf("%v (run with -update to create)", err)
 	}
-	defer f.Close()
 	want, err := png.Decode(f)
+	_ = f.Close() // read-only
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,6 @@
-# Runs what `make check` runs, on pushes to main and on pull requests (not on
-# every branch push, so a PR doesn't run it twice).
+# Runs `make check` (lint, guard, test, vuln) and `make dist`, on pushes to
+# main and on pull requests (not on every branch push, so a PR doesn't run it
+# twice). This also catches commits made where `make hooks` wasn't run.
 name: test
 
 on:
@@ -20,9 +21,13 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make lint
-      - run: make test
-      - run: make vuln
+      # Installs golangci-lint; `make lint` runs it. Keep the version in step
+      # with GOLANGCI_LINT_VERSION in the Makefile.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          install-only: true
+      - run: make check
       # Cross-compiles every release platform, so a release can't be the
       # first build to find a platform-specific break.
       - run: make dist

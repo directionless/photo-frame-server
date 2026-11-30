@@ -7,6 +7,7 @@
 package cron
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -32,7 +33,7 @@ type Schedule struct {
 // Parse parses 1 to MaxRules rules.
 func Parse(rules []string) (Schedule, error) {
 	if len(rules) == 0 {
-		return Schedule{}, fmt.Errorf("cron: no rules")
+		return Schedule{}, errors.New("cron: no rules")
 	}
 	if len(rules) > MaxRules {
 		return Schedule{}, fmt.Errorf("cron: %d rules, at most %d allowed", len(rules), MaxRules)

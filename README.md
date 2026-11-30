@@ -108,14 +108,19 @@ photoVolumes:
 
 ## Development
 
+Needs Go and golangci-lint (`brew install golangci-lint`).
+
 ```bash
-make check   # gofmt, go vet, go mod tidy, tests, govulncheck: what CI runs
+make hooks   # once per clone: run the checks on commit and push
+make check   # lint, guard, tests, govulncheck: what CI runs
 make build   # ./photo-frame-server, versioned from git describe
 make dist    # every release binary and SHA256SUMS, in dist/
 ```
 
-`pre-commit install` sets up hooks that run the same checks on commit and
-push.
+The commit hook runs `make lint guard`: golangci-lint (config in
+`.golangci.yml`, including an allowlist of modules), `go mod tidy`, and
+`scripts/guard`, which stops private calendar URLs, home directory paths and
+files over 1 MB from being committed. The push hook runs `make test vuln`.
 
 Calendar screens have golden images in `pkg/render/testdata/golden`;
 regenerate them after an intended layout change with:

@@ -42,7 +42,7 @@ func Week(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 	for i := 0; i < 7; i++ {
 		start := time.Date(y, mo, d+i, 0, 0, 0, 0, loc)
 		end := time.Date(y, mo, d+i+1, 0, 0, 0, 0, loc)
-		ink := uint8(Black)
+		ink := Black
 		if landscape {
 			x0, x1 := i*size.X/7, (i+1)*size.X/7
 			if i == 0 {

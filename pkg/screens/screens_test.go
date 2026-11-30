@@ -122,8 +122,13 @@ func TestRenderEmptyFolder(t *testing.T) {
 
 func TestRenderSkipsBadPhoto(t *testing.T) {
 	dir := photoDir(t, "good.jpg")
-	good, _ := os.ReadFile(filepath.Join(dir, "good.jpg"))
-	os.WriteFile(filepath.Join(dir, "bad.jpg"), good[:len(good)/3], 0o644)
+	good, err := os.ReadFile(filepath.Join(dir, "good.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.jpg"), good[:len(good)/3], 0o644); err != nil {
+		t.Fatal(err)
+	}
 	f := newFrame(t, dir, nil)
 	files := []string{"bad.jpg", "good.jpg"}
 	// Find a position whose first pick is the bad file.

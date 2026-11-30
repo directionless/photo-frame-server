@@ -176,7 +176,7 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 		mux.Handle("/emulator/", emulator.Handler(server, frames))
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "ok\n")
+		_, _ = io.WriteString(w, "ok\n") // a probe that hung up: nothing to do
 	})
 	mux.Handle("GET /metrics", promhttp.Handler())
 	return mux, nil

@@ -18,9 +18,9 @@ func serve(t *testing.T, path string, hdr map[string]string) string {
 		w.Header().Set("ETag", `"v1.abc"`)
 		w.Header().Set("X-Config-Payload", `{"config":{"auto_rotate":true}}`)
 		w.WriteHeader(http.StatusTeapot)
-		io.WriteString(w, "hello")
+		_, _ = io.WriteString(w, "hello")
 	})
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}

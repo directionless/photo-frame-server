@@ -173,7 +173,7 @@ func Today(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 	items, more := todayPlan(v, size)
 	y := todayFirstBase
 	for _, it := range items {
-		col := uint8(Black)
+		col := Black
 		if it.Accent {
 			col = pal.Accent
 			c.Rect(image.Rect(m-16, y-24, m-8, y+6), pal.Accent)

@@ -20,10 +20,16 @@ func writeConfig(t *testing.T, emulator bool, timezone string) string {
 	t.Helper()
 	dir := t.TempDir()
 	photos := filepath.Join(dir, "photos")
-	os.MkdirAll(photos, 0o755)
+	if err := os.MkdirAll(photos, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
-	jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 40, 30)), nil)
-	os.WriteFile(filepath.Join(photos, "a.jpg"), buf.Bytes(), 0o644)
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 40, 30)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(photos, "a.jpg"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	body := fmt.Sprintf(`
 emulator: %v
 frames:
@@ -57,9 +63,13 @@ func server(t *testing.T, emulator bool) *httptest.Server {
 	return srv
 }
 
-func fetch(t *testing.T, srv *httptest.Server, path string, hdr map[string]string) (*http.Response, string) {
+// fetch GETs path and returns the status code and body.
+func fetch(t *testing.T, srv *httptest.Server, path string, hdr map[string]string) (int, string) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
@@ -68,21 +78,24 @@ func fetch(t *testing.T, srv *httptest.Server, path string, hdr map[string]strin
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	return resp, string(b)
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(b)
 }
 
 func TestHealthz(t *testing.T) {
-	resp, body := fetch(t, server(t, false), "/healthz", nil)
-	if resp.StatusCode != 200 || strings.TrimSpace(body) != "ok" {
-		t.Errorf("%d %q", resp.StatusCode, body)
+	code, body := fetch(t, server(t, false), "/healthz", nil)
+	if code != 200 || strings.TrimSpace(body) != "ok" {
+		t.Errorf("%d %q", code, body)
 	}
 }
 
 func TestMetrics(t *testing.T) {
 	srv := server(t, false)
-	if resp, _ := fetch(t, srv, "/frame/x", map[string]string{"Authorization": "Bearer tok"}); resp.StatusCode != 200 {
-		t.Fatalf("frame fetch: %d", resp.StatusCode)
+	if code, _ := fetch(t, srv, "/frame/x", map[string]string{"Authorization": "Bearer tok"}); code != 200 {
+		t.Fatalf("frame fetch: %d", code)
 	}
 	_, body := fetch(t, srv, "/metrics", nil)
 	for _, want := range []string{
@@ -102,11 +115,11 @@ func TestMetrics(t *testing.T) {
 }
 
 func TestEmulatorMount(t *testing.T) {
-	if resp, _ := fetch(t, server(t, false), "/emulator/x", nil); resp.StatusCode != 404 {
-		t.Errorf("emulator off: %d", resp.StatusCode)
+	if code, _ := fetch(t, server(t, false), "/emulator/x", nil); code != 404 {
+		t.Errorf("emulator off: %d", code)
 	}
-	if resp, _ := fetch(t, server(t, true), "/emulator/x", nil); resp.StatusCode != 200 {
-		t.Errorf("emulator on: %d", resp.StatusCode)
+	if code, _ := fetch(t, server(t, true), "/emulator/x", nil); code != 200 {
+		t.Errorf("emulator on: %d", code)
 	}
 }
 

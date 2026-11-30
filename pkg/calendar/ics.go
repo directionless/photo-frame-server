@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -143,7 +144,7 @@ func (s *Source) apply(f *feed, now time.Time, evs []*ical.Event, err error) {
 func (s *Source) fetch(ctx context.Context, url string) ([]*ical.Event, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("bad feed URL")
+		return nil, errors.New("bad feed URL")
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {

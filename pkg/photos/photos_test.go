@@ -75,7 +75,9 @@ func TestListSkipsJunk(t *testing.T) {
 		writeFile(t, dir, n, j)
 	}
 	var pngBuf bytes.Buffer
-	png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	if err := png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, dir, "c.png", pngBuf.Bytes())
 	got, err := NewFolder(dir).List()
 	if err != nil {
@@ -103,7 +105,8 @@ func names(n int) []string {
 
 func TestPickStable(t *testing.T) {
 	files := names(30)
-	if Pick(files, 42, 7)[0] != Pick(files, 42, 7)[0] {
+	a, b := Pick(files, 42, 7), Pick(files, 42, 7)
+	if a[0] != b[0] {
 		t.Error("same inputs, different picks")
 	}
 	seen := map[string]bool{}
@@ -321,7 +324,11 @@ func TestListUnreadableSubfolder(t *testing.T) {
 	if err := os.Chmod(locked, 0); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(locked, 0o755)
+	t.Cleanup(func() { // or TempDir can't remove it
+		if err := os.Chmod(locked, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
 	got, err := NewFolder(dir).List()
 	if err != nil {
 		t.Fatalf("one unreadable subfolder failed the listing: %v", err)

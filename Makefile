@@ -24,21 +24,33 @@ export CGO_ENABLED := 0
 GOBUILD := go build -trimpath -ldflags '$(LDFLAGS)'
 
 # Pinned; to move it, `go list -m golang.org/x/vuln@latest` and write that
-# version here and in .pre-commit-config.yaml, never @latest.
+# version here, never @latest.
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: help build test lint vuln check dist image clean release-major release-minor release-patch
+# The golangci-lint version CI installs. Locally it comes from Homebrew, which
+# doesn't pin, so `make lint` warns when yours differs. To move it, change it
+# here and in .github/workflows/test.yml.
+GOLANGCI_LINT_VERSION := 2.15.0
+
+.PHONY: help hooks build test lint guard vuln check dist image clean release-major release-minor release-patch
 
 help:
+	@echo "make hooks    use .githooks/ in this clone (once per clone)"
 	@echo "make build    build ./$(BINARY) for this machine"
 	@echo "make test     run the tests with the race detector"
-	@echo "make lint     gofmt, go vet, and go.mod/go.sum tidiness"
+	@echo "make lint     golangci-lint (gofmt, vet, staticcheck, ...) and go mod tidy"
+	@echo "make guard    no private calendar URLs, home paths or big files in git"
 	@echo "make vuln     govulncheck (needs the network)"
-	@echo "make check    lint, test and vuln: what CI runs"
+	@echo "make check    lint, guard, test and vuln: what CI runs"
 	@echo "make dist     release binaries and SHA256SUMS in $(DIST)/"
 	@echo "make image    build the container image from $(DIST)/ (docker buildx)"
 	@echo "make release-patch|minor|major   tag the next version and push the tag"
 	@echo "version: $(VERSION)"
+
+# Git then runs .githooks/pre-commit (make lint guard) and .githooks/pre-push
+# (make test vuln).
+hooks:
+	git config core.hooksPath .githooks
 
 build:
 	$(GOBUILD) -o $(BINARY) $(PKG)
@@ -47,14 +59,19 @@ test:
 	go test -race ./...
 
 lint:
-	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "gofmt needed:"; echo "$$out"; exit 1; }
-	go vet ./...
+	@command -v golangci-lint >/dev/null || { echo "golangci-lint not found: brew install golangci-lint"; exit 1; }
+	@v=$$(golangci-lint version --short); [ "$$v" = "$(GOLANGCI_LINT_VERSION)" ] || \
+		echo "warning: golangci-lint $$v here, CI uses $(GOLANGCI_LINT_VERSION)"
+	golangci-lint run ./...
 	go mod tidy -diff
+
+guard:
+	scripts/guard
 
 vuln:
 	go run $(GOVULNCHECK) ./...
 
-check: lint test vuln
+check: lint guard test vuln
 
 # One binary per platform, plus SHA256SUMS: what goes on a GitHub release.
 dist:

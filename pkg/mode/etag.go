@@ -26,7 +26,8 @@ func EncodeETag(s State) string {
 	p[0] = byte(s.Mode)
 	var minutes uint32
 	if !s.TimeoutAt.IsZero() {
-		minutes = uint32(s.TimeoutAt.Unix() / 60)
+		// Unix minutes fit 32 bits until the year 10136.
+		minutes = uint32(s.TimeoutAt.Unix() / 60) //nolint:gosec // see above
 	}
 	binary.BigEndian.PutUint32(p[1:], minutes)
 	binary.BigEndian.PutUint32(p[5:], s.ConfigHash)

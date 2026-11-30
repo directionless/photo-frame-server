@@ -21,13 +21,17 @@ import (
 	"github.com/directionless/photo-frame-server/pkg/screens"
 )
 
-func handler(t *testing.T) http.Handler {
+func testHandler(t *testing.T) http.Handler {
 	t.Helper()
 	ny, _ := time.LoadLocation("America/New_York")
 	dir := t.TempDir()
 	var buf bytes.Buffer
-	jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 30, 20)), nil)
-	os.WriteFile(filepath.Join(dir, "a.jpg"), buf.Bytes(), 0o644)
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 30, 20)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.jpg"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	d, _ := device.Lookup("reterminal-e1002")
 	f := &screens.Frame{
 		Name:   "living-room",
@@ -39,9 +43,10 @@ func handler(t *testing.T) http.Handler {
 	return Handler(&esp32.Server{}, map[string]*screens.Frame{"living-room": f})
 }
 
-func get(h http.Handler, target string) *httptest.ResponseRecorder {
+func get(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
 	return rec
 }
 
@@ -57,7 +62,7 @@ func wakeURL(reason string, now time.Time, etag, orientation string) string {
 }
 
 func TestPage(t *testing.T) {
-	rec := get(handler(t), "/emulator/living-room")
+	rec := get(t, testHandler(t), "/emulator/living-room")
 	if rec.Code != 200 {
 		t.Fatalf("status %d", rec.Code)
 	}
@@ -74,16 +79,16 @@ func TestPage(t *testing.T) {
 }
 
 func TestWakeCycle(t *testing.T) {
-	h := handler(t)
+	h := testHandler(t)
 	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
-	first := get(h, wakeURL("timer", now, "", "landscape"))
+	first := get(t, h, wakeURL("timer", now, "", "landscape"))
 	if first.Code != 200 || first.Header().Get("X-Emulator-Screen") != "photo" {
 		t.Fatalf("first: %d %q", first.Code, first.Header().Get("X-Emulator-Screen"))
 	}
 	if first.Header().Get("X-Config-Payload") == "" || first.Header().Get("ETag") == "" {
 		t.Error("first wake lacks payload or ETag")
 	}
-	second := get(h, wakeURL("button", now.Add(time.Minute), first.Header().Get("ETag"), "landscape"))
+	second := get(t, h, wakeURL("button", now.Add(time.Minute), first.Header().Get("ETag"), "landscape"))
 	if got := second.Header().Get("X-Emulator-Screen"); got != "today" {
 		t.Errorf("after button: %q", got)
 	}
@@ -100,17 +105,17 @@ func TestWakeCycle(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	h := handler(t)
-	if rec := get(h, "/emulator/attic"); rec.Code != 404 {
+	h := testHandler(t)
+	if rec := get(t, h, "/emulator/attic"); rec.Code != 404 {
 		t.Errorf("unknown frame page: %d", rec.Code)
 	}
-	if rec := get(h, "/emulator/attic/wake?reason=timer&now=1"); rec.Code != 404 {
+	if rec := get(t, h, "/emulator/attic/wake?reason=timer&now=1"); rec.Code != 404 {
 		t.Errorf("unknown frame wake: %d", rec.Code)
 	}
-	if rec := get(h, "/emulator/living-room/wake?reason=sneeze&now=1"); rec.Code != 400 {
+	if rec := get(t, h, "/emulator/living-room/wake?reason=sneeze&now=1"); rec.Code != 400 {
 		t.Errorf("bad reason: %d", rec.Code)
 	}
-	if rec := get(h, "/emulator/living-room/wake?reason=timer&now=soon"); rec.Code != 400 {
+	if rec := get(t, h, "/emulator/living-room/wake?reason=timer&now=soon"); rec.Code != 400 {
 		t.Errorf("bad now: %d", rec.Code)
 	}
 }

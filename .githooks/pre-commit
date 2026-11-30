@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs on every commit. Install once per clone with `make hooks`. The checks
+# live in the Makefile; CI runs the same ones.
+exec make lint guard

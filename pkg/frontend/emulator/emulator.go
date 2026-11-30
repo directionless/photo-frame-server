@@ -6,6 +6,7 @@ package emulator
 import (
 	_ "embed"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -37,10 +38,12 @@ func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		page.Execute(w, struct {
+		if err := page.Execute(w, struct {
 			Name string
 			W, H int
-		}{f.Name, f.Device.Size.X, f.Device.Size.Y})
+		}{f.Name, f.Device.Size.X, f.Device.Size.Y}); err != nil {
+			slog.Warn("emulator page", "frame", f.Name, "err", err)
+		}
 	})
 	mux.HandleFunc("GET /emulator/{name}/wake", func(w http.ResponseWriter, r *http.Request) {
 		f, ok := frames[r.PathValue("name")]

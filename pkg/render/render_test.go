@@ -150,3 +150,19 @@ func TestMessage(t *testing.T) {
 		t.Error("palette not RGBA")
 	}
 }
+
+// hugeImage claims bounds too big for a BMP's 32-bit sizes; its pixels are
+// never read.
+type hugeImage struct{ image.Image }
+
+func (hugeImage) Bounds() image.Rectangle { return image.Rect(0, 0, 70_000, 70_000) }
+
+func TestEncodeBMP24TooLarge(t *testing.T) {
+	var buf bytes.Buffer
+	if err := EncodeBMP24(&buf, hugeImage{}); err == nil {
+		t.Fatal("no error for an image over the BMP size limit")
+	}
+	if buf.Len() != 0 {
+		t.Errorf("wrote %d bytes before failing", buf.Len())
+	}
+}

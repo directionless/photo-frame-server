@@ -26,7 +26,9 @@ func POSIX(name string) (string, error) {
 		search = append([]string{z}, dirs...)
 	}
 	for _, d := range search {
-		b, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(name)))
+		// name passed fs.ValidPath above (no "..", not absolute), and comes
+		// from the config file, not from a frame.
+		b, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(name))) //nolint:gosec // see above
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

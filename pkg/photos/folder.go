@@ -106,8 +106,10 @@ func Pick(files []string, seed, pos uint32) []string {
 		return nil
 	}
 	gen := uint64(pos) / uint64(n)
-	perm := rand.New(rand.NewPCG(mix(uint64(seed)), mix(gen^0x9e3779b97f4a7c15))).Perm(n)
-	start := int(uint64(pos) % uint64(n))
+	// A repeatable shuffle from the seed, not a secret: math/rand is right.
+	perm := rand.New( //nolint:gosec // see above
+		rand.NewPCG(mix(uint64(seed)), mix(gen^0x9e3779b97f4a7c15))).Perm(n)
+	start := int(uint64(pos) % uint64(n)) //nolint:gosec // less than n, an int
 	out := make([]string, n)
 	for i := range out {
 		out[i] = files[perm[(start+i)%n]]

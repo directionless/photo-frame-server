@@ -41,7 +41,9 @@ func writeJPEGs(t *testing.T, dir string, names ...string) {
 			img.Pix[p] = uint8(40 * (i + 1))
 		}
 		var buf bytes.Buffer
-		jpeg.Encode(&buf, img, nil)
+		if err := jpeg.Encode(&buf, img, nil); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(dir, n), buf.Bytes(), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +220,7 @@ func TestHandlerAuth(t *testing.T) {
 	f, _ := testFrame(t)
 	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
 	do := func(path, header, value string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		if header != "" {
 			req.Header.Set(header, value)
 		}
@@ -264,7 +266,7 @@ func TestHandlerAuth(t *testing.T) {
 func TestHandlerPortrait(t *testing.T) {
 	f, _ := testFrame(t)
 	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
-	req := httptest.NewRequest(http.MethodGet, "/frame/den", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/frame/den", nil)
 	req.Header.Set("Authorization", "Bearer sekrit")
 	req.Header.Set("X-Display-Orientation", "portrait")
 	rec := httptest.NewRecorder()
@@ -287,7 +289,7 @@ func TestHandlerDebugLogsState(t *testing.T) {
 	f, _ := testFrame(t)
 	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
 	get := func(trigger, etag string) string {
-		req := httptest.NewRequest(http.MethodGet, "/frame/den", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/frame/den", nil)
 		req.Header.Set("Authorization", "Bearer sekrit")
 		req.Header.Set("X-Rotation-Trigger", trigger)
 		req.Header.Set("If-None-Match", etag)

@@ -40,16 +40,16 @@ func (c *Canvas) Rect(r image.Rectangle, idx uint8) {
 // a pixel is set when the glyph covers at least half of it. It returns the
 // advance width.
 func (c *Canvas) Text(face font.Face, x, y int, s string, idx uint8) int {
-	return c.text(face, x, y, s, idx, c.Img.Bounds())
+	return c.drawText(face, x, y, s, idx, c.Img.Bounds())
 }
 
 // TextFit draws s like Text, shortened with "…" to fit in maxW pixels.
 func (c *Canvas) TextFit(face font.Face, x, y, maxW int, s string, idx uint8) {
 	clip := image.Rect(x, c.Img.Bounds().Min.Y, x+maxW, c.Img.Bounds().Max.Y)
-	c.text(face, x, y, fitText(face, s, maxW), idx, clip)
+	c.drawText(face, x, y, fitText(face, s, maxW), idx, clip)
 }
 
-func (c *Canvas) text(face font.Face, x, y int, s string, idx uint8, clip image.Rectangle) int {
+func (c *Canvas) drawText(face font.Face, x, y int, s string, idx uint8, clip image.Rectangle) int {
 	bounds, adv := font.BoundString(face, s)
 	r := image.Rect(x+bounds.Min.X.Floor(), y+bounds.Min.Y.Floor(), x+bounds.Max.X.Ceil(), y+bounds.Max.Y.Ceil()).
 		Intersect(clip).Intersect(c.Img.Bounds())
