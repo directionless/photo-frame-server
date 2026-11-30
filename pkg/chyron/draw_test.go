@@ -99,6 +99,65 @@ func TestStripLuma(t *testing.T) {
 	}
 }
 
+// over is the independent expectation for compositing a non-premultiplied
+// colour with alpha a (0-255) over an opaque grey channel value.
+func over(src, a, dst uint8) float64 {
+	return float64(src)*float64(a)/255 + float64(dst)*(1-float64(a)/255)
+}
+
+func near(got uint8, want float64) bool {
+	return float64(got) >= want-1 && float64(got) <= want+1
+}
+
+func TestDrawExactColours(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		luma       float64
+		barV, barA uint8 // bar colour (grey) and alpha
+		ink        uint8 // text colour (grey)
+	}{
+		{"dark bar, white text", 0.3, 0, 150, 255},
+		{"light bar, black text", 0.8, 255, 170, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			img := grayImage(800, 480, tt.luma)
+			base := img.RGBAAt(2, 479)
+			Draw(img, Label{Date: "December 2025"})
+			got := img.RGBAAt(2, 479) // far from the right-aligned text
+			want := over(tt.barV, tt.barA, base.R)
+			if !near(got.R, want) || !near(got.G, want) || !near(got.B, want) || got.A != 255 {
+				t.Errorf("bar pixel = %v, want grey ~%.1f opaque", got, want)
+			}
+			found := false
+			for y := 450; y < 480 && !found; y++ {
+				for x := 600; x < 800; x++ {
+					if c := img.RGBAAt(x, y); c.R == tt.ink && c.G == tt.ink && c.B == tt.ink {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				t.Errorf("no pure grey-%d text pixel in the text region", tt.ink)
+			}
+		})
+	}
+}
+
+// darkGradient is a gradient that fades to black along the bottom edge.
+func darkGradient(w, h int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, color.RGBA{uint8(x * 120 / (w - 1)), uint8((h - 1 - y) * 140 / (h - 1)), 70, 255})
+		}
+	}
+	return img
+}
+
 func gradient(w, h int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := 0; y < h; y++ {
@@ -121,6 +180,14 @@ func TestDrawGolden(t *testing.T) {
 			golden(t, tt.name, img)
 		})
 	}
+	t.Run("dark-landscape-800x480", func(t *testing.T) {
+		img := darkGradient(800, 480)
+		if stripLuma(img, 30) > Threshold {
+			t.Fatal("fixture bottom strip should be dark")
+		}
+		Draw(img, label)
+		golden(t, "dark-landscape-800x480", img)
+	})
 }
 
 func golden(t *testing.T, name string, img *image.RGBA) {
