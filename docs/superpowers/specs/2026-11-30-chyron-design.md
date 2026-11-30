@@ -94,9 +94,29 @@ copy date, which would be confidently wrong.
 **Place**
 1. EXIF GPS latitude and longitude (with their N/S/E/W refs). Missing, zero
    or malformed GPS means no place.
-2. Find the nearest city in the embedded list, by great-circle distance,
-   and go down this list until one applies:
-   - **Within 50 km:** the city (formatted below).
+2. Pick a town from the embedded list by great-circle distance, and go down
+   this list until one applies:
+   - **Within 50 km:** among the towns within 50 km, the one with the
+     smallest *weighted* distance (formatted below):
+     `(distance_km + 0.05) / population^0.3`, with population floored at
+     1,000. Plain "nearest town" carves the map like a Voronoi diagram, so
+     a big city's own centre can be "nearer" to a small neighbour (midtown
+     Manhattan came out as Weehawken). Weighting by population lets big
+     cities reach further, roughly like their real extent. Chosen
+     2026-11-30 from 18 test points around Boston, New York/New Jersey,
+     Lisbon, Vancouver and Chicago: it kept Cambridge, Somerville and Boston
+     apart, put midtown in New York City and kept Weehawken and Hoboken. It
+     still names central Lisbon "Baixa" (a real GeoNames town of 12,765, which
+     the owner accepted), and a point on the Jersey City waterfront comes
+     out as New York City because GeoNames puts Jersey City's point 3 km
+     inland. The exponent and offset are named constants; retune them if
+     real photos come out wrong. City boundaries would be exact but don't
+     fit an embedded file; a separate geolookup service is a possible
+     future step.
+   - GeoNames lists neighbourhoods as "cities" too. The generator drops
+     feature codes PPLX (section of a populated place), PPLH (historical),
+     PPLQ (abandoned), PPLW (destroyed) and PPLCH (historical capital), and
+     keeps each town's population (in thousands) for the weighting.
    - **Within 200 km** (wilderness, a national park, a small island): no city,
      just the wider area. That's the nearest city's region when it's in the
      frame's country ("Alaska"), otherwise its country ("Iceland").
@@ -252,7 +272,7 @@ The render version is bumped when this ships.
 - **City list size:** towns of 5,000+ (`cities5000`). `cities15000` is
   smaller but misses many holiday towns; `cities1000` names villages people
   may not recognise.
-- **Place tiers:** city within 50 km; region or country within 200 km;
+- **Place tiers:** population-weighted town within 50 km; region or country within 200 km of the nearest town;
   "Antarctica" south of 60° S; otherwise nothing.
 - **Too-long order:** abbreviate, then drop the city, then ellipsis.
 - **Home vs. abroad wording**, with "home" taken from the frame's time zone.
