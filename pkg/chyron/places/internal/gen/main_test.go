@@ -11,18 +11,19 @@ import (
 	"testing"
 )
 
-func cityRow(name, lat, lon, cc, admin1 string) string {
+func cityRow(name, lat, lon, cc, admin1, feature, pop string) string {
 	f := make([]string, 19)
-	f[0], f[1], f[4], f[5], f[8], f[10] = "1", name, lat, lon, cc, admin1
+	f[0], f[1], f[4], f[5], f[7], f[8], f[10], f[14] = "1", name, lat, lon, feature, cc, admin1, pop
 	return strings.Join(f, "\t") + "\n"
 }
 
 func testInputs(t *testing.T) inputs {
 	t.Helper()
-	cities := cityRow("Zurich", "47.36667", "8.55", "CH", "ZH") +
-		cityRow("Bern", "46.94809", "7.44744", "CH", "BE") +
-		cityRow("Lonely", "-12.345", "-0.006", "CH", "XX") +
-		cityRow("Albany", "42.65258", "-73.75623", "US", "NY")
+	cities := cityRow("Zurich", "47.36667", "8.55", "CH", "ZH", "PPLA", "12765") +
+		cityRow("Bern", "46.94809", "7.44744", "CH", "BE", "PPLC", "400") +
+		cityRow("Lonely", "-12.345", "-0.006", "CH", "XX", "PPL", "") +
+		cityRow("Albany", "42.65258", "-73.75623", "US", "NY", "PPLA2", "97856") +
+		cityRow("Hood", "47.1", "8.1", "CH", "ZH", "PPLX", "9000")
 	var zb bytes.Buffer
 	zw := zip.NewWriter(&zb)
 	w, err := zw.Create("cities5000.txt")
@@ -78,12 +79,12 @@ func TestBuildSortedAndRegionless(t *testing.T) {
 	if got, want := gunzip(t, files["zones.tsv.gz"]), "America/Chicago\tUS\nAmerica/New_York\tUS\nEurope/Zurich\tCH\n"; got != want {
 		t.Errorf("zones = %q, want %q", got, want)
 	}
-	// Sorted by country, region, name. "Lonely" has an unknown admin1 code,
+	// Sorted by country, region, name; the PPLX "Hood" is dropped. "Lonely" has an unknown admin1 code,
 	// so its region is empty (and it sorts first within CH).
-	want := "Lonely\t\t0\t-1235\t-1\n" +
-		"Bern\t0\t0\t4695\t745\n" +
-		"Zurich\t1\t0\t4737\t855\n" +
-		"Albany\t2\t1\t4265\t-7376\n"
+	want := "Lonely\t\t0\t-1235\t-1\t1\n" +
+		"Bern\t0\t0\t4695\t745\t1\n" +
+		"Zurich\t1\t0\t4737\t855\t13\n" +
+		"Albany\t2\t1\t4265\t-7376\t98\n"
 	if got := gunzip(t, files["cities.tsv.gz"]); got != want {
 		t.Errorf("cities = %q, want %q", got, want)
 	}
@@ -98,6 +99,14 @@ func TestParseZonesDropsAmbiguous(t *testing.T) {
 	want := [][2]string{{"Europe/Zurich", "CH"}}
 	if len(got) != 1 || got[0] != want[0] {
 		t.Errorf("zones = %v, want %v", got, want)
+	}
+}
+
+func TestPopulationThousands(t *testing.T) {
+	for in, want := range map[string]int{"12765": 13, "400": 1, "": 1, "0": 1, "1500": 2, "1499": 1} {
+		if got := thousands(in); got != want {
+			t.Errorf("thousands(%q) = %d, want %d", in, got, want)
+		}
 	}
 }
 

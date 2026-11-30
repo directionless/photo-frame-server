@@ -38,6 +38,14 @@
 //	                      integer, rounded to nearest, negative for south:
 //	                      47.36667 is 4737)
 //	                    longitude, same scale (negative for west)
+//	                    population in thousands (decimal integer, the
+//	                      GeoNames population rounded to the nearest
+//	                      thousand, halves up, and at least 1: 12765 is 13,
+//	                      400 and unknown are 1)
+//	                  Rows whose GeoNames feature code is PPLX (section of a
+//	                  populated place), PPLH, PPLQ, PPLW or PPLCH are
+//	                  left out: they are neighbourhoods and historical
+//	                  places, not towns.
 //
 //	zones.tsv.gz      one row per IANA time zone GeoNames lists, sorted by
 //	                  zone ID:
@@ -89,6 +97,7 @@ type inputs struct {
 type city struct {
 	name, country, admin1 string
 	lat, lon              int
+	pop                   int // thousands, at least 1
 }
 
 type region struct{ country, code, name string }
@@ -190,10 +199,11 @@ func build(in inputs) (map[string][]byte, error) {
 		region   int // -1 when unknown
 		country  int // -1 when unknown
 		lat, lon int
+		pop      int
 	}
 	rows := make([]row, len(cities))
 	for i, c := range cities {
-		r := row{name: c.name, region: -1, country: -1, lat: c.lat, lon: c.lon}
+		r := row{name: c.name, region: -1, country: -1, lat: c.lat, lon: c.lon, pop: c.pop}
 		if v, ok := regionIdx[c.country+"."+c.admin1]; ok {
 			r.region = v
 		}
@@ -224,7 +234,7 @@ func build(in inputs) (map[string][]byte, error) {
 		return strconv.Itoa(i)
 	}
 	for _, r := range rows {
-		fmt.Fprintf(&cityText, "%s\t%s\t%s\t%d\t%d\n", r.name, idx(r.region), idx(r.country), r.lat, r.lon)
+		fmt.Fprintf(&cityText, "%s\t%s\t%s\t%d\t%d\t%d\n", r.name, idx(r.region), idx(r.country), r.lat, r.lon, r.pop)
 	}
 
 	files := map[string][]byte{}
@@ -280,6 +290,20 @@ func splitRows(text string, comments bool) [][]string {
 	return out
 }
 
+// skipFeature is the GeoNames feature codes left out: neighbourhoods and
+// historical places.
+var skipFeature = map[string]bool{"PPLX": true, "PPLH": true, "PPLQ": true, "PPLW": true, "PPLCH": true}
+
+// thousands rounds a GeoNames population to the nearest thousand, at least 1.
+// An empty or bad value is 1.
+func thousands(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 0 {
+		return 1
+	}
+	return max(1, (n+500)/1000)
+}
+
 func parseCities(zipData []byte) ([]city, error) {
 	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
 	if err != nil {
@@ -305,8 +329,11 @@ func parseCities(zipData []byte) ([]city, error) {
 	}
 	var out []city
 	for n, f := range splitRows(string(text), false) {
-		if len(f) < 11 {
+		if len(f) < 15 {
 			return nil, fmt.Errorf("cities5000.txt row %d: %d columns, want 19", n+1, len(f))
+		}
+		if skipFeature[f[7]] {
+			continue
 		}
 		lat, err1 := strconv.ParseFloat(f[4], 64)
 		lon, err2 := strconv.ParseFloat(f[5], 64)
@@ -319,6 +346,7 @@ func parseCities(zipData []byte) ([]city, error) {
 			admin1:  clean(f[10]),
 			lat:     int(math.Round(lat * 100)),
 			lon:     int(math.Round(lon * 100)),
+			pop:     thousands(f[14]),
 		})
 	}
 	return out, nil
