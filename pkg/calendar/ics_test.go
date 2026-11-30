@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -228,4 +229,35 @@ func TestOneFeedDownOthersShown(t *testing.T) {
 	if len(evs) != 1 || evs[0].Title != "Review" {
 		t.Errorf("got %q, want the working feed's events", titles(evs))
 	}
+}
+
+func TestMultiValueEXDATE(t *testing.T) {
+	_, srv := newFeed(t, "testdata/multi-exdate.ics")
+	s := NewSource([]string{srv.URL}, ny, srv.Client())
+	evs, ok := s.Events(context.Background(), nov(2, 0, 0), nov(7, 0, 0))
+	if !ok {
+		t.Fatal("not ok")
+	}
+	var days []int
+	for _, e := range evs {
+		days = append(days, e.Start.Day())
+	}
+	if want := []int{2, 5, 6}; !slices.Equal(days, want) {
+		t.Errorf("instances on days %v, want %v", days, want)
+	}
+}
+
+func TestConcurrentExpandMultiValue(t *testing.T) {
+	_, srv := newFeed(t, "testdata/multi-exdate.ics")
+	s := NewSource([]string{srv.URL}, ny, srv.Client())
+	s.Events(context.Background(), nov(2, 0, 0), nov(7, 0, 0))
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.Events(context.Background(), nov(2, 0, 0), nov(7, 0, 0))
+		}()
+	}
+	wg.Wait()
 }

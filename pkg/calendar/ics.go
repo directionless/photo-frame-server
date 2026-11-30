@@ -109,6 +109,7 @@ func (s *Source) fetch(ctx context.Context, url string) ([]*ical.Event, error) {
 	}
 	var evs []*ical.Event
 	for _, e := range cal.Events() {
+		splitMultiValued(&e) // once, here: cached events are read concurrently
 		evs = append(evs, &e)
 	}
 	return evs, nil
@@ -146,6 +147,9 @@ func expand(evs []*ical.Event, loc *time.Location, from, to time.Time) []Event {
 			continue
 		}
 		set, err := e.RecurrenceSet(loc)
+		if err != nil {
+			slog.Warn("calendar event recurrence unreadable; showing its first instance only", "err", err)
+		}
 		if err != nil || set == nil || e.Props.Get(ical.PropRecurrenceID) != nil {
 			if overlaps(base, from, to) {
 				out = append(out, base)
@@ -234,4 +238,29 @@ func uid(e *ical.Event) string {
 func cancelled(e *ical.Event) bool {
 	st, err := e.Status()
 	return err == nil && st == ical.EventCancelled
+}
+
+// splitMultiValued turns EXDATE and RDATE properties holding comma-separated
+// values (valid iCalendar, common from Apple and Outlook) into one property
+// per value, which is the form go-ical's RecurrenceSet reads.
+func splitMultiValued(e *ical.Event) {
+	for _, name := range []string{ical.PropExceptionDates, ical.PropRecurrenceDates} {
+		var out []ical.Prop
+		split := false
+		for _, p := range e.Props[name] {
+			if !strings.Contains(p.Value, ",") {
+				out = append(out, p)
+				continue
+			}
+			split = true
+			for _, v := range strings.Split(p.Value, ",") {
+				q := p
+				q.Value = strings.TrimSpace(v)
+				out = append(out, q)
+			}
+		}
+		if split {
+			e.Props[name] = out
+		}
+	}
 }
