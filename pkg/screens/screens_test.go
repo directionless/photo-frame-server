@@ -62,7 +62,7 @@ func photoDir(t *testing.T, names ...string) string {
 func newFrame(t *testing.T, dir string, cal *calendar.Source) *Frame {
 	t.Helper()
 	d, _ := device.Lookup("reterminal-e1002")
-	return &Frame{
+	f := &Frame{
 		Name:     "den",
 		Device:   d,
 		Want:     mode.Want{Timezone: "EST5EDT,M3.2.0,M11.1.0", PhotoSchedule: []string{"0 * *"}, Loc: ny},
@@ -70,6 +70,8 @@ func newFrame(t *testing.T, dir string, cal *calendar.Source) *Frame {
 		Calendar: cal,
 		Loc:      ny,
 	}
+	t.Cleanup(f.waitPrefetch) // before the test's temp dirs go
+	return f
 }
 
 // listing returns a fresh pool's photos and hash for dir.
@@ -447,16 +449,17 @@ func renderAt(f *Frame, portrait bool) Output {
 func TestRenderPhotoCacheHit(t *testing.T) {
 	src := newCountingSource(t, "a")
 	f := cachedFrame(t, src, openCache(t, t.TempDir()))
+	misses, hits := cacheCount(f.Name, "miss"), cacheCount(f.Name, "hit_disk")
 	first := renderAt(f, false)
-	if src.opens.Load() != 1 || cacheCount(f.Name, "miss") != 1 {
-		t.Fatalf("first render: opens %d, misses %v", src.opens.Load(), cacheCount(f.Name, "miss"))
+	if d := cacheCount(f.Name, "miss") - misses; src.opens.Load() != 1 || d != 1 {
+		t.Fatalf("first render: opens %d, misses rose by %v", src.opens.Load(), d)
 	}
 	second := renderAt(f, false)
 	if src.opens.Load() != 1 {
 		t.Errorf("second render opened the source (%d opens)", src.opens.Load())
 	}
-	if cacheCount(f.Name, "hit_disk") != 1 {
-		t.Errorf("hit_disk = %v, want 1", cacheCount(f.Name, "hit_disk"))
+	if d := cacheCount(f.Name, "hit_disk") - hits; d != 1 {
+		t.Errorf("hit_disk rose by %v, want 1", d)
 	}
 	if !bytes.Equal(first.Body, second.Body) || first.Content != second.Content || second.ContentType != "image/jpeg" {
 		t.Error("cached output differs from the rendered one")

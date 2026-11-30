@@ -1,0 +1,210 @@
+package screens
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"io"
+	"os"
+	"sync"
+	"testing"
+
+	"github.com/directionless/photo-frame-server/pkg/mode"
+	"github.com/directionless/photo-frame-server/pkg/photos"
+)
+
+// prefetchSource serves one JPEG for every photo and records what it opens.
+// hook, if set, runs on each Open with its 1-based number and can block or
+// fail it.
+type prefetchSource struct {
+	mu     sync.Mutex
+	list   []photos.Photo
+	body   []byte
+	opened []string
+	hook   func(n int) error
+}
+
+func (*prefetchSource) String() string { return "prefetch" }
+func (s *prefetchSource) List(context.Context) ([]photos.Photo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.list, nil
+}
+func (s *prefetchSource) Open(_ context.Context, p photos.Photo) (io.ReadCloser, error) {
+	s.mu.Lock()
+	s.opened = append(s.opened, p.Name)
+	n, hook := len(s.opened), s.hook
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(n); err != nil {
+			return nil, err
+		}
+	}
+	return io.NopCloser(bytes.NewReader(s.body)), nil
+}
+
+func (s *prefetchSource) add(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.list = append(s.list, photos.Photo{Source: s, Name: name, Fingerprint: name})
+}
+
+func (s *prefetchSource) opens() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.opened...)
+}
+
+func newPrefetchSource(t *testing.T, names ...string) *prefetchSource {
+	s := &prefetchSource{body: jpegBytes(t, 120, 90)}
+	for _, n := range names {
+		s.add(n)
+	}
+	return s
+}
+
+func renderState(f *Frame, st mode.State) (Output, mode.State) {
+	return Render(context.Background(), f, st, at(14, 0), false)
+}
+
+var landscape = image.Pt(800, 480)
+
+func TestPrefetchServesNextPhoto(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
+	f := cachedFrame(t, src, nil)
+	hits := cacheCount(f.Name, "hit_prefetch")
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	f.waitPrefetch()
+	if n := len(src.opens()); n != 2 {
+		t.Fatalf("opens after first render and prefetch = %d, want 2", n)
+	}
+	st.Pos++
+	out, _ := renderState(f, st)
+	if n := len(src.opens()); n != 2 {
+		t.Errorf("rendering the next position opened the source (%d opens)", n)
+	}
+	if out.ContentType != "image/jpeg" {
+		t.Errorf("content type %q", out.ContentType)
+	}
+	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 1 {
+		t.Errorf("hit_prefetch rose by %v, want 1", v)
+	}
+}
+
+func TestPrefetchUnusedWhenSetChanges(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
+	// Find a starting seed whose prefetched photo isn't the new set's first,
+	// so using the prefetch would show.
+	l1, h1 := photoListing(t, src)
+	l2, h2 := photoListing(t, newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg", "d.jpg"))
+	var seed uint32
+	for seed = 1; ; seed++ {
+		s1 := reseed(seed, h1)
+		if photos.Pick(l1, s1, 1)[0].Name != photos.Pick(l2, reseed(s1, h2), 0)[0].Name {
+			break
+		}
+	}
+	f := cachedFrame(t, src, nil)
+	hits := cacheCount(f.Name, "hit_prefetch")
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: seed, Valid: true})
+	f.waitPrefetch()
+	src.add("d.jpg")
+	if _, h := photoListing(t, src); h != h2 {
+		t.Fatal("added photo gave an unexpected listing")
+	}
+	st.Pos++
+	_, st2 := renderState(f, st)
+	f.waitPrefetch()
+	if st2.ListHash != h2 || st2.Pos != 0 {
+		t.Fatalf("state %+v, want the new set's hash and position 0", st2)
+	}
+	opened := src.opens()
+	if len(opened) < 3 {
+		t.Fatalf("opens = %v, want the request to fetch", opened)
+	}
+	if want := photos.Pick(l2, st2.Seed, 0)[0].Name; opened[2] != want {
+		t.Errorf("request opened %s, want %s from the new set", opened[2], want)
+	}
+	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 0 {
+		t.Errorf("hit_prefetch rose by %v, want 0", v)
+	}
+}
+
+// photoListing is src's listing through a pool, as renderPhoto sees it.
+func photoListing(t *testing.T, src photos.Source) ([]photos.Photo, uint32) {
+	t.Helper()
+	list, h, failed := photos.NewPool(src).List(context.Background())
+	if failed {
+		t.Fatal("listing failed")
+	}
+	return list, h
+}
+
+func TestPrefetchFailureLeavesSlotEmpty(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
+	src.hook = func(n int) error {
+		if n == 2 {
+			return os.ErrNotExist
+		}
+		return nil
+	}
+	f := cachedFrame(t, src, nil)
+	readBefore, hits := errCount(f.Name, "read"), cacheCount(f.Name, "hit_prefetch")
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	f.waitPrefetch()
+	f.prefetch.mu.Lock()
+	key := f.prefetch.key
+	f.prefetch.mu.Unlock()
+	if key != "" {
+		t.Error("failed prefetch filled the slot")
+	}
+	if d := errCount(f.Name, "read") - readBefore; d != 1 {
+		t.Errorf("read errors rose by %v, want 1 for the prefetch", d)
+	}
+	st.Pos++
+	out, _ := renderState(f, st)
+	if out.ContentType != "image/jpeg" {
+		t.Errorf("content type %q, want the photo", out.ContentType)
+	}
+	if n := len(src.opens()); n < 3 {
+		t.Errorf("opens = %d, want the request to fetch again", n)
+	}
+	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 0 {
+		t.Errorf("hit_prefetch rose by %v, want 0", v)
+	}
+}
+
+func TestPrefetchOneAtATime(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
+	started, release := make(chan struct{}), make(chan struct{})
+	src.hook = func(n int) error {
+		if n == 2 {
+			close(started)
+			<-release
+		}
+		return nil
+	}
+	f := cachedFrame(t, src, nil)
+	st0 := mode.State{Mode: mode.Photo, Seed: 3, Valid: true}
+	renderState(f, st0)
+	<-started
+	renderState(f, st0) // the same photo again, while the prefetch is blocked
+	close(release)
+	f.waitPrefetch()
+	if n := len(src.opens()); n != 3 {
+		t.Errorf("opens = %d (%v), want 3: two requests and one prefetch", n, src.opens())
+	}
+}
+
+func TestPrefetchFillsDiskCache(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
+	cache := openCache(t, t.TempDir())
+	f := cachedFrame(t, src, cache)
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	f.waitPrefetch()
+	list, _ := photoListing(t, src)
+	next := photos.Pick(list, st.Seed, st.Pos+1)[0]
+	if _, _, ok := cache.Get(cacheKey(next, landscape, "")); !ok {
+		t.Errorf("prefetched %s is not in the disk cache", next.Name)
+	}
+}

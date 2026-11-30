@@ -35,6 +35,8 @@ type Frame struct {
 	Calendar *calendar.Source // nil if no calendars; shared per identical URL list
 	Loc      *time.Location
 	Cache    *photos.Cache // finished photos, shared by all frames; nil for none
+
+	prefetch prefetchSlot // the frame's next photo, prepared ahead
 }
 
 // Output is a rendered screen.
@@ -96,6 +98,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 			slog.Warn("skipping photo", "frame", f.Name, "source", p.Source.String(), "photo", p.Name, "err", err)
 			continue
 		}
+		f.startPrefetch(list, st.Seed, st.Pos+1, size)
 		return out, st
 	}
 	if ctx.Err() != nil {
@@ -149,15 +152,18 @@ func errorStage(err error) string {
 	return ""
 }
 
-// photoOutput is p drawn at size, ready to send: from the frame's cache, or
-// opened, prepared and encoded, then stored in the cache. It counts no
-// metrics, so a request and a prefetch can each count their own; the result
-// says where the image came from, and errorStage(err) at which stage it failed.
+// photoOutput is p drawn at size, ready to send: from the frame's prefetch
+// slot or the disk cache, or opened, prepared and encoded, then stored in the
+// disk cache. It counts no metrics, so a request and a prefetch can each count
+// their own; the result says where the image came from, and errorStage(err)
+// at which stage it failed.
 func (f *Frame) photoOutput(ctx context.Context, p photos.Photo, size image.Point) (Output, cacheResult, error) {
-	var key string
+	key := cacheKey(p, size, "")
+	if out, ok := f.prefetch.get(key); ok {
+		return out, cacheHitPrefetch, nil
+	}
 	res := cacheNone
 	if f.Cache != nil {
-		key = cacheKey(p, size, "")
 		if body, ct, ok := f.Cache.Get(key); ok {
 			return Output{Body: body, ContentType: ct, Content: hashOf(body)}, cacheHitDisk, nil
 		}
