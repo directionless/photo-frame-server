@@ -67,6 +67,11 @@ type State struct {
 	ListHash   uint32    // hash of the photo pool's listing when Seed was chosen
 	Content    [4]byte   // hash of what's on screen; set by caller, used for 304
 	Valid      bool      // false = no prior state
+
+	Slot           bool      // the calendar is up because a slot started it, not a button press
+	Pending        bool      // a photo tick happened while a calendar was up; advance when it ends
+	DismissedUntil time.Time // a button press ended a slot; it stays dismissed until then; minute-aligned, zero = none
+	TicksThrough   time.Time // photo ticks up to this minute are already accounted for; minute-aligned, zero = none
 }
 
 // Want is what the server wants the frame configured with, from config.
@@ -74,6 +79,15 @@ type Want struct {
 	Timezone      string // POSIX rule pushed to the frame
 	PhotoSchedule []string
 	Loc           *time.Location // the same zone, for formatting rules
+	Slots         []Slot         // scheduled calendar views
+}
+
+// Slot is a scheduled calendar view: on the given days, from From up to (not
+// including) To, the frame shows View.
+type Slot struct {
+	Days     cron.Days
+	From, To int  // minutes after local midnight; To is exclusive
+	View     Mode // Today or Week
 }
 
 // Push is the X-Config-Payload "config" object.
