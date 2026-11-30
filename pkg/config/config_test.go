@@ -1,0 +1,103 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestLoadExample(t *testing.T) {
+	c, err := Load("../../config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Listen != ":8080" {
+		t.Errorf("Listen = %q", c.Listen)
+	}
+	f, ok := c.Frames["living-room"]
+	if !ok {
+		t.Fatal("no living-room frame")
+	}
+	if !slices.Equal(f.PhotoSchedule, []string{"0 * *"}) {
+		t.Errorf("PhotoSchedule = %q", f.PhotoSchedule)
+	}
+	if got := f.POSIXTimezone(); got != "EST5EDT,M3.2.0,M11.1.0" {
+		t.Errorf("POSIXTimezone = %q", got)
+	}
+	if got := f.Location().String(); got != "America/New_York" {
+		t.Errorf("Location = %q", got)
+	}
+}
+
+const good = `
+frames:
+  den:
+    type: esp32-photoframe
+    device: reterminal-e1002
+    token: t
+    timezone: America/New_York
+    photo_schedule: ["0 * *"]
+    photos: /p
+`
+
+func TestLoadDefaults(t *testing.T) {
+	c, err := Load(write(t, good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Listen != ":8080" {
+		t.Errorf("Listen default = %q", c.Listen)
+	}
+	if len(c.Frames["den"].Calendars) != 0 {
+		t.Error("calendars should be empty")
+	}
+}
+
+func TestLoadErrors(t *testing.T) {
+	cases := []struct {
+		name, old, new, wantInErr string
+	}{
+		{"type", "type: esp32-photoframe", "type: kindle", "type"},
+		{"device", "device: reterminal-e1002", "device: toaster", "device"},
+		{"photos", "photos: /p", "photos: \"\"", "photos"},
+		{"no timezone", "timezone: America/New_York", "", "timezone"},
+		{"bad timezone", "timezone: America/New_York", "timezone: Mars/Olympus", "timezone"},
+		{"too many rules", `photo_schedule: ["0 * *"]`, `photo_schedule: ["0 * *","1 * *","2 * *","3 * *","4 * *","5 * *","6 * *"]`, "photo_schedule"},
+		{"bad rule", `photo_schedule: ["0 * *"]`, `photo_schedule: ["61 * *"]`, "photo_schedule"},
+		{"no rules", `photo_schedule: ["0 * *"]`, "", "photo_schedule"},
+		{"no token", "token: t", "", "token"},
+		{"frame name", "  den:", "  Living Room:", "Living Room"},
+		{"unknown field", "photos: /p", "photos: /p\n    colour: blue", "colour"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if !strings.Contains(good, c.old) {
+				t.Fatalf("fixture lacks %q", c.old)
+			}
+			_, err := Load(write(t, strings.Replace(good, c.old, c.new, 1)))
+			if err == nil {
+				t.Fatal("Load ok, want error")
+			}
+			if !strings.Contains(err.Error(), c.wantInErr) {
+				t.Errorf("error %q does not mention %q", err, c.wantInErr)
+			}
+		})
+	}
+}
+
+func TestLoadNoFrames(t *testing.T) {
+	if _, err := Load(write(t, "listen: \":9000\"\n")); err == nil {
+		t.Error("Load with no frames ok, want error")
+	}
+}
+
+func write(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}

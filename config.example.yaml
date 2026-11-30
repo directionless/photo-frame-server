@@ -1,0 +1,45 @@
+# photo-frame-server configuration.
+#
+# This file holds secrets (calendar URLs, frame tokens). Keep the real one out
+# of git: in Kubernetes, mount it from a Secret. This example uses placeholders.
+
+# Address to listen on.
+listen: ":8080"
+
+# Serve the browser emulator at /emulator/<frame>. LAN only, no login.
+emulator: true
+
+frames:
+  # The frame's name is its URL: https://<host>/frame/living-room
+  # Lowercase letters, digits and dashes.
+  living-room:
+    # Which firmware the frame runs. Only esp32-photoframe for now (with the
+    # X-Rotation-Trigger patch).
+    type: esp32-photoframe
+    # Which hardware: sets the screen size and colors.
+    device: reterminal-e1002
+    # The frame sends this in its X-Frame-Token header (set as the custom
+    # HTTP header in the frame's settings).
+    token: "replace-me-living-room-token"
+    # IANA time zone. Pushed to the frame; used for its schedule and the
+    # calendar.
+    timezone: America/New_York
+    # When the photo changes, in the firmware's cron syntax
+    # (minute hour day-of-week), up to 6 rules. Hourly:
+    photo_schedule: ["0 * *"]
+    # Folder of JPEG/PNG photos (subfolders included).
+    photos: /photos/family
+    # Google Calendar "secret address in iCal format" URLs.
+    calendars:
+      - "https://calendar.google.com/calendar/ical/replace-me/private-replace-me/basic.ics"
+
+  office:
+    type: esp32-photoframe
+    device: reterminal-e1002
+    token: "replace-me-office-token"
+    timezone: America/New_York
+    # Daily at 07:00.
+    photo_schedule: ["0 7 *"]
+    photos: /photos/art
+    calendars:
+      - "https://calendar.google.com/calendar/ical/replace-me/private-replace-me/basic.ics"
