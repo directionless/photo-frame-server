@@ -1,0 +1,267 @@
+package esp32
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/directionless/photo-frame-server/pkg/calendar"
+	"github.com/directionless/photo-frame-server/pkg/device"
+	"github.com/directionless/photo-frame-server/pkg/mode"
+	"github.com/directionless/photo-frame-server/pkg/photos"
+	"github.com/directionless/photo-frame-server/pkg/screens"
+)
+
+var ny = func() *time.Location {
+	l, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	return l
+}()
+
+func at(h, m, s int) time.Time { return time.Date(2026, 11, 29, h, m, s, 0, ny) }
+
+func writeJPEGs(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	for i, n := range names {
+		img := image.NewRGBA(image.Rect(0, 0, 60, 40))
+		for p := range img.Pix {
+			img.Pix[p] = uint8(40 * (i + 1))
+		}
+		var buf bytes.Buffer
+		jpeg.Encode(&buf, img, nil)
+		if err := os.WriteFile(filepath.Join(dir, n), buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func testFrame(t *testing.T) (*screens.Frame, string) {
+	t.Helper()
+	dir := t.TempDir()
+	writeJPEGs(t, dir, "a.jpg", "b.jpg", "c.jpg")
+	ics, err := os.ReadFile("../../calendar/testdata/work.ics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(ics) }))
+	t.Cleanup(srv.Close)
+	d, _ := device.Lookup("reterminal-e1002")
+	return &screens.Frame{
+		Name:     "den",
+		Device:   d,
+		Want:     mode.Want{Timezone: "EST5EDT,M3.2.0,M11.1.0", PhotoSchedule: []string{"0 * *"}, Loc: ny},
+		Photos:   photos.NewFolder(dir),
+		Calendar: calendar.NewSource([]string{srv.URL}, ny, srv.Client()),
+		Loc:      ny,
+	}, dir
+}
+
+func trigger(v string) http.Header {
+	h := http.Header{}
+	if v != "" {
+		h.Set("X-Rotation-Trigger", v)
+	}
+	return h
+}
+
+func pushedCron(t *testing.T, payload string) []string {
+	t.Helper()
+	if payload == "" {
+		return nil
+	}
+	var p struct {
+		Config mode.Push `json:"config"`
+	}
+	if err := json.Unmarshal([]byte(payload), &p); err != nil {
+		t.Fatalf("bad payload %q: %v", payload, err)
+	}
+	return p.Config.RotateCron
+}
+
+func TestWakeFromHeader(t *testing.T) {
+	cases := map[string]mode.Wake{
+		"rotate_button": mode.Button,
+		"api":           mode.Button,
+		"schedule":      mode.Timer,
+		"":              mode.Timer,
+		"something_new": mode.Timer,
+	}
+	for v, want := range cases {
+		if got := WakeFromHeader(trigger(v)); got != want {
+			t.Errorf("%q → %v, want %v", v, got, want)
+		}
+	}
+}
+
+func TestFullCycle(t *testing.T) {
+	f, _ := testFrame(t)
+	s := &Server{}
+	ctx := context.Background()
+
+	r := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 0, 2)})
+	if r.Status != 200 || r.Screen != mode.Photo {
+		t.Fatalf("first contact: %d %v", r.Status, r.Screen)
+	}
+	want := `{"config":{"auto_rotate":true,"timezone":"EST5EDT,M3.2.0,M11.1.0","rotate_cron":["0 * *"]}}`
+	if r.ConfigPayload != want {
+		t.Errorf("first payload\n got %s\nwant %s", r.ConfigPayload, want)
+	}
+
+	steps := []struct {
+		now    time.Time
+		screen mode.Mode
+		cron   []string
+	}{
+		{at(14, 32, 10), mode.Today, []string{"0 * *", "38 14 *"}},
+		{at(14, 33, 20), mode.Week, []string{"0 * *", "39 14 *"}},
+		{at(14, 34, 0), mode.Photo, []string{"0 * *"}},
+	}
+	for _, st := range steps {
+		r = s.Serve(ctx, f, Request{Header: trigger("rotate_button"), Now: st.now, IfNoneMatch: r.ETag})
+		if r.Status != 200 || r.Screen != st.screen {
+			t.Fatalf("at %v: %d %v, want 200 %v", st.now, r.Status, r.Screen, st.screen)
+		}
+		if got := pushedCron(t, r.ConfigPayload); !slices.Equal(got, st.cron) {
+			t.Errorf("at %v: pushed %q, want %q", st.now, got, st.cron)
+		}
+	}
+}
+
+func TestTimeoutViaServe(t *testing.T) {
+	f, _ := testFrame(t)
+	s := &Server{}
+	ctx := context.Background()
+	photo := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 0, 2)})
+	cal := s.Serve(ctx, f, Request{Header: trigger("rotate_button"), Now: at(14, 32, 10), IfNoneMatch: photo.ETag})
+	if cal.Screen != mode.Today {
+		t.Fatalf("screen %v", cal.Screen)
+	}
+	if !cal.NextWake.Equal(at(14, 38, 0)) {
+		t.Errorf("next wake %v, want 14:38", cal.NextWake)
+	}
+	back := s.Serve(ctx, f, Request{Header: trigger(""), Now: at(14, 38, 5), IfNoneMatch: cal.ETag})
+	if back.Screen != mode.Photo {
+		t.Fatalf("after timeout: %v", back.Screen)
+	}
+	if back.Output.Content != photo.Output.Content {
+		t.Error("a different photo came back after the calendar")
+	}
+	if !back.NextWake.Equal(at(15, 0, 0)) {
+		t.Errorf("next wake %v, want 15:00", back.NextWake)
+	}
+}
+
+func Test304(t *testing.T) {
+	f, _ := testFrame(t)
+	s := &Server{}
+	ctx := context.Background()
+	p := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 0, 2)})
+	cal := s.Serve(ctx, f, Request{Header: trigger("rotate_button"), Now: at(14, 58, 10), IfNoneMatch: p.ETag})
+	// Hourly slot at 15:00, before the 15:04 timeout: nothing changed.
+	slot := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 20), IfNoneMatch: cal.ETag})
+	if slot.Status != http.StatusNotModified || len(slot.Output.Body) != 0 || slot.ConfigPayload != "" {
+		t.Errorf("unchanged calendar: status %d, %d bytes, payload %q", slot.Status, len(slot.Output.Body), slot.ConfigPayload)
+	}
+	if slot.ETag != cal.ETag {
+		t.Error("304 changed the ETag")
+	}
+	again := s.Serve(ctx, f, Request{Header: trigger("rotate_button"), Now: at(15, 1, 0), IfNoneMatch: cal.ETag})
+	if again.Status != 200 {
+		t.Errorf("button press got %d", again.Status)
+	}
+	next := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(16, 0, 2), IfNoneMatch: p.ETag})
+	if next.Status != 200 || next.Output.Content == p.Output.Content {
+		t.Errorf("timer in photo: %d, same photo %v", next.Status, next.Output.Content == p.Output.Content)
+	}
+}
+
+func TestGarbageETag(t *testing.T) {
+	f, _ := testFrame(t)
+	r := (&Server{}).Serve(context.Background(), f, Request{Header: trigger("schedule"), Now: at(14, 0, 2), IfNoneMatch: `"junk"`})
+	if r.Status != 200 || r.Screen != mode.Photo {
+		t.Errorf("%d %v", r.Status, r.Screen)
+	}
+	if r.ConfigPayload == "" {
+		t.Error("no config push after an unknown ETag")
+	}
+}
+
+func TestFolderChangeReshuffles(t *testing.T) {
+	f, dir := testFrame(t)
+	s := &Server{}
+	ctx := context.Background()
+	first := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 0, 2)})
+	second := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 2), IfNoneMatch: first.ETag})
+	writeJPEGs(t, dir, "d.jpg")
+	f.Photos = photos.NewFolder(dir) // skip the listing cache
+	third := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(16, 0, 2), IfNoneMatch: second.ETag})
+	before, after := mode.DecodeETag(second.ETag), mode.DecodeETag(third.ETag)
+	if after.Pos != 0 || after.Seed == before.Seed {
+		t.Errorf("after adding a photo: pos %d, seed %d (was %d)", after.Pos, after.Seed, before.Seed)
+	}
+}
+
+func TestHandlerAuth(t *testing.T) {
+	f, _ := testFrame(t)
+	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
+	do := func(path, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if token != "" {
+			req.Header.Set("X-Frame-Token", token)
+		}
+		req.Header.Set("X-Rotation-Trigger", "schedule")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("/frame/den", "wrong"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong token: %d", rec.Code)
+	}
+	if rec := do("/frame/den", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("no token: %d", rec.Code)
+	}
+	if rec := do("/frame/attic", "sekrit"); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown frame: %d", rec.Code)
+	}
+	rec := do("/frame/den", "sekrit")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("right token: %d %s", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("Content-Type %q", ct)
+	}
+	if rec.Header().Get("ETag") == "" || rec.Header().Get("X-Config-Payload") == "" {
+		t.Errorf("headers: %v", rec.Header())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control %q", rec.Header().Get("Cache-Control"))
+	}
+}
+
+func TestHandlerPortrait(t *testing.T) {
+	f, _ := testFrame(t)
+	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
+	req := httptest.NewRequest(http.MethodGet, "/frame/den", nil)
+	req.Header.Set("X-Frame-Token", "sekrit")
+	req.Header.Set("X-Display-Orientation", "portrait")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	img, err := jpeg.Decode(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 480 || b.Dy() != 800 {
+		t.Errorf("portrait photo %v", b)
+	}
+}

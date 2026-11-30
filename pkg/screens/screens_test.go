@@ -1,0 +1,207 @@
+package screens
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"golang.org/x/image/bmp"
+
+	"github.com/directionless/photo-frame-server/pkg/calendar"
+	"github.com/directionless/photo-frame-server/pkg/device"
+	"github.com/directionless/photo-frame-server/pkg/mode"
+	"github.com/directionless/photo-frame-server/pkg/photos"
+	"github.com/directionless/photo-frame-server/pkg/render"
+)
+
+var ny = func() *time.Location {
+	l, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	return l
+}()
+
+func at(h, m int) time.Time { return time.Date(2026, 11, 29, h, m, 0, 0, ny) }
+
+func jpegBytes(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := range img.Pix {
+		img.Pix[i] = 128
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func photoDir(t *testing.T, names ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dir, n), jpegBytes(t, 120, 90), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func newFrame(t *testing.T, dir string, cal *calendar.Source) *Frame {
+	t.Helper()
+	d, _ := device.Lookup("reterminal-e1002")
+	return &Frame{
+		Name:     "den",
+		Device:   d,
+		Want:     mode.Want{Timezone: "EST5EDT,M3.2.0,M11.1.0", PhotoSchedule: []string{"0 * *"}, Loc: ny},
+		Photos:   photos.NewFolder(dir),
+		Calendar: cal,
+		Loc:      ny,
+	}
+}
+
+func decodeJPEG(t *testing.T, b []byte) image.Image {
+	t.Helper()
+	img, err := jpeg.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
+}
+
+func decodeBMP(t *testing.T, b []byte) image.Image {
+	t.Helper()
+	img, err := bmp.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
+}
+
+func TestRenderPhoto(t *testing.T) {
+	f := newFrame(t, photoDir(t, "a.jpg", "b.jpg"), nil)
+	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true}, at(14, 0), false)
+	if out.ContentType != "image/jpeg" {
+		t.Fatalf("content type %q", out.ContentType)
+	}
+	if b := decodeJPEG(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
+		t.Errorf("photo is %v", b)
+	}
+	if st.ListHash != photos.ListHash([]string{"a.jpg", "b.jpg"}) {
+		t.Error("state ListHash not set")
+	}
+}
+
+func TestRenderPhotoPortrait(t *testing.T) {
+	f := newFrame(t, photoDir(t, "a.jpg"), nil)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), true)
+	if b := decodeJPEG(t, out.Body).Bounds(); b.Dx() != 480 || b.Dy() != 800 {
+		t.Errorf("portrait photo is %v", b)
+	}
+}
+
+func TestRenderEmptyFolder(t *testing.T) {
+	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "missing")} {
+		f := newFrame(t, dir, nil)
+		out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+		if out.ContentType != "image/bmp" {
+			t.Fatalf("content type %q", out.ContentType)
+		}
+		if b := decodeBMP(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
+			t.Errorf("message is %v", b)
+		}
+	}
+}
+
+func TestRenderSkipsBadPhoto(t *testing.T) {
+	dir := photoDir(t, "good.jpg")
+	good, _ := os.ReadFile(filepath.Join(dir, "good.jpg"))
+	os.WriteFile(filepath.Join(dir, "bad.jpg"), good[:len(good)/3], 0o644)
+	f := newFrame(t, dir, nil)
+	files := []string{"bad.jpg", "good.jpg"}
+	// Find a position whose first pick is the bad file.
+	var st mode.State
+	for seed := uint32(1); ; seed++ {
+		if photos.Pick(files, seed, 0)[0] == "bad.jpg" {
+			st = mode.State{Mode: mode.Photo, Seed: seed, ListHash: photos.ListHash(files), Valid: true}
+			break
+		}
+	}
+	out, _ := Render(context.Background(), f, st, at(14, 0), false)
+	if out.ContentType != "image/jpeg" {
+		t.Errorf("fell back to %q, want the good photo", out.ContentType)
+	}
+}
+
+func TestRenderTodayNoCalendar(t *testing.T) {
+	f := newFrame(t, photoDir(t, "a.jpg"), nil)
+	for _, m := range []mode.Mode{mode.Today, mode.Week} {
+		out, _ := Render(context.Background(), f, mode.State{Mode: m, Valid: true}, at(14, 0), false)
+		if out.ContentType != "image/bmp" {
+			t.Fatalf("%v: content type %q", m, out.ContentType)
+		}
+		img := decodeBMP(t, out.Body)
+		if b := img.Bounds(); b.Dx() != 800 || b.Dy() != 480 {
+			t.Fatalf("%v: %v", m, b)
+		}
+		pal := map[color.RGBA]bool{}
+		for _, c := range render.Spectra6.Colors {
+			pal[c.(color.RGBA)] = true
+		}
+		for y := 0; y < 480; y++ {
+			for x := 0; x < 800; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				if !pal[color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), 255}] {
+					t.Fatalf("%v: pixel (%d,%d) is not a panel color", m, x, y)
+				}
+			}
+		}
+	}
+}
+
+func TestRenderPortraitCalendarIsNative(t *testing.T) {
+	f := newFrame(t, photoDir(t, "a.jpg"), nil)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Week, Valid: true}, at(14, 0), true)
+	if b := decodeBMP(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
+		t.Errorf("portrait BMP is %v, want native 800×480", b)
+	}
+}
+
+func TestCalendarContent(t *testing.T) {
+	evs := []calendar.Event{{Title: "Tea", Start: at(15, 30), End: at(16, 0)}}
+	st := mode.State{Mode: mode.Today, Valid: true}
+	a := calendarContent(st, false, at(14, 58), evs, "")
+	if b := calendarContent(st, false, at(15, 0), evs, ""); a != b {
+		t.Error("content changed with only the clock moving")
+	}
+	if b := calendarContent(st, false, at(16, 1), evs, ""); a == b {
+		t.Error("content unchanged after an event ended")
+	}
+	if b := calendarContent(st, false, at(14, 58), nil, ""); a == b {
+		t.Error("content unchanged with different events")
+	}
+	if b := calendarContent(st, false, at(14, 58), evs, "Calendar unavailable"); a == b {
+		t.Error("content unchanged with a note")
+	}
+}
+
+func TestFolderChangeReseeds(t *testing.T) {
+	dir := photoDir(t, "a.jpg", "b.jpg")
+	f := newFrame(t, dir, nil)
+	st := mode.State{Mode: mode.Photo, Seed: 9, Pos: 5, ListHash: photos.ListHash([]string{"a.jpg"}), Valid: true}
+	_, got := Render(context.Background(), f, st, at(14, 0), false)
+	if got.Pos != 0 || got.Seed == 9 || got.ListHash != photos.ListHash([]string{"a.jpg", "b.jpg"}) {
+		t.Errorf("state after folder change = %+v", got)
+	}
+	_, same := Render(context.Background(), f, got, at(15, 0), false)
+	if same.Seed != got.Seed || same.Pos != got.Pos {
+		t.Errorf("unchanged folder reseeded: %+v", same)
+	}
+}

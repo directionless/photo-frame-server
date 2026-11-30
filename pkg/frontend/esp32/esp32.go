@@ -1,0 +1,81 @@
+// Package esp32 serves frames running the esp32-photoframe firmware in URL
+// mode, with the X-Rotation-Trigger patch.
+package esp32
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/directionless/photo-frame-server/pkg/cron"
+	"github.com/directionless/photo-frame-server/pkg/mode"
+	"github.com/directionless/photo-frame-server/pkg/screens"
+)
+
+// Request is one image fetch from a frame.
+type Request struct {
+	Wake        *mode.Wake // nil ⇒ from X-Rotation-Trigger
+	Header      http.Header
+	Now         time.Time
+	IfNoneMatch string
+	Portrait    bool
+}
+
+// Response is what to send back.
+type Response struct {
+	Status        int // 200 or 304
+	Output        screens.Output
+	ETag          string
+	ConfigPayload string // JSON for X-Config-Payload; "" if no push
+	Screen        mode.Mode
+	NextWake      time.Time // when the frame will wake next, on the pushed schedule
+}
+
+// Server answers frame fetches. It keeps no state: the frame carries it in
+// its ETag.
+type Server struct{}
+
+// WakeFromHeader reads X-Rotation-Trigger: rotate_button and api (the web
+// UI's rotate, or a script) are a press; schedule, a missing header and any
+// other value are a timer wake.
+func WakeFromHeader(h http.Header) mode.Wake {
+	switch h.Get("X-Rotation-Trigger") {
+	case "rotate_button", "api":
+		return mode.Button
+	}
+	return mode.Timer
+}
+
+// Serve runs one fetch through the mode machine and renders the result.
+func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Response {
+	prev := mode.DecodeETag(r.IfNoneMatch)
+	wake := WakeFromHeader(r.Header)
+	if r.Wake != nil {
+		wake = *r.Wake
+	}
+	d := mode.Step(prev, wake, r.Now, f.Want)
+	out, st := screens.Render(ctx, f, d.State, r.Now, r.Portrait)
+	st.Content = out.Content
+	resp := Response{
+		Status: http.StatusOK,
+		Output: out,
+		ETag:   mode.EncodeETag(st),
+		Screen: st.Mode,
+	}
+	desired := mode.Desired(st, f.Want)
+	if sched, err := cron.Parse(desired.RotateCron); err == nil {
+		resp.NextWake = sched.Next(r.Now.In(f.Loc))
+	}
+	if d.Push != nil {
+		b, _ := json.Marshal(struct {
+			Config *mode.Push `json:"config"`
+		}{d.Push})
+		resp.ConfigPayload = string(b)
+	}
+	if wake == mode.Timer && d.Push == nil && resp.ETag == r.IfNoneMatch {
+		resp.Status = http.StatusNotModified
+		resp.Output.Body = nil
+	}
+	return resp
+}
