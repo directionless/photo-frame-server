@@ -259,9 +259,15 @@ func toPhoto(s State) State {
 // start of a slot that isn't dismissed.
 func nextWake(s State, w Want, now time.Time) time.Time {
 	eff := now.Add(earlyWake)
+	// Slot starts count from now, so a press in the 30 s before a start still
+	// wakes for it. On a slot's screen they count from eff instead: a start in
+	// (now, eff] there is the slot already showing. Elsewhere such a start
+	// can't have been handled, as a timer wake would have made it live.
+	from := now
 	var timeout, end, refresh time.Time
 	switch {
 	case s.Slot:
+		from = eff
 		if _, _, e, ok := activeSlot(w, eff); ok {
 			end = e
 			if r := nextRefresh(eff, w.Loc); s.Mode == Today && r.Before(end) {
@@ -271,7 +277,7 @@ func nextWake(s State, w Want, now time.Time) time.Time {
 	case s.Mode != Photo:
 		timeout = s.TimeoutAt
 	}
-	return earliest(timeout, end, refresh, nextSlotStart(w, eff, s.DismissedUntil))
+	return earliest(timeout, end, refresh, nextSlotStart(w, from, s.DismissedUntil))
 }
 
 func ceilMinute(t time.Time) time.Time {

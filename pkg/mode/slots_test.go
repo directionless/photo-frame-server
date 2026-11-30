@@ -262,3 +262,19 @@ func TestNextSlotStartSkipsDismissed(t *testing.T) {
 		t.Errorf("next start = %v, want %v", got, wantT)
 	}
 }
+
+func TestPressToPhotoJustBeforeSlot(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Week, TimeoutAt: mon(6, 34, 0), TicksThrough: mon(4, 0, 0)}, w, mon(6, 28, 30))
+	d := Step(s, Button, mon(6, 29, 50), w)
+	if d.State.Mode != Photo || d.State.Slot || !d.State.DismissedUntil.IsZero() {
+		t.Fatalf("after press: %+v", d.State)
+	}
+	if got := Desired(d.State, w, mon(6, 29, 50)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 6 1"}) {
+		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 6 1\"]", got)
+	}
+	d = Step(d.State, Timer, mon(6, 30, 0), w)
+	if d.State.Mode != Today || !d.State.Slot {
+		t.Errorf("at slot start: %+v", d.State)
+	}
+}
