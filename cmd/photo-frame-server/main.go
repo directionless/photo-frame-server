@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/common/version"
 
+	"github.com/directionless/photo-frame-server/pkg/buildinfo"
 	"github.com/directionless/photo-frame-server/pkg/calendar"
 	"github.com/directionless/photo-frame-server/pkg/config"
 	"github.com/directionless/photo-frame-server/pkg/debuglog"
@@ -41,9 +42,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "path to the YAML config file (required)")
 	check := fs.Bool("check-config", false, "validate the config and exit")
+	showVersion := fs.Bool("version", false, "print the version and exit")
 	debug := fs.Bool("debug", false, "log every HTTP request and response, headers included, and each frame's decoded state (not for production)")
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "%s\n\nUsage: photo-frame-server -config FILE [flags]\n\n", buildinfo.String("photo-frame-server"))
+		fs.PrintDefaults()
+	}
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
+	}
+	if *showVersion {
+		fmt.Fprintln(stdout, buildinfo.String("photo-frame-server"))
+		return 0
 	}
 	if *cfgPath == "" {
 		fmt.Fprintln(stderr, "-config is required")

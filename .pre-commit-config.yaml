@@ -1,3 +1,6 @@
+# Hooks for this repository. Install once per clone with `pre-commit install`;
+# that sets up both the commit and the push hooks. They run the same checks as
+# `make lint` (on commit) and `make test` and `make vuln` (on push).
 default_install_hook_types: [pre-commit, pre-push]
 default_stages: [pre-commit]
 
@@ -16,6 +19,12 @@ repos:
         entry: go vet ./...
         pass_filenames: false
         files: \.(go|mod|sum)$
+      - id: go-mod-tidy
+        name: go mod tidy
+        language: system
+        entry: go mod tidy -diff
+        pass_filenames: false
+        files: \.(go|mod|sum)$
       - id: go-test
         name: go test
         language: system
@@ -27,6 +36,7 @@ repos:
         name: govulncheck
         language: golang
         # Pinned; pre-commit builds it with `go install`. Checked v1.10.0.
+        # Keep it in step with GOVULNCHECK in the Makefile.
         additional_dependencies: [golang.org/x/vuln/cmd/govulncheck@v1.10.0]
         entry: govulncheck ./...
         pass_filenames: false

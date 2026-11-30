@@ -7,7 +7,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	versioncollector "github.com/prometheus/client_golang/prometheus/collectors/version"
-	"github.com/prometheus/common/version"
+
+	_ "github.com/directionless/photo-frame-server/pkg/buildinfo" // sets the version first
 )
 
 // Activities: the fixed list of things the service does.
@@ -32,9 +33,6 @@ var Wakes = prometheus.NewCounterVec(prometheus.CounterOpts{
 }, []string{"frame", "reason"})
 
 func init() {
-	if version.Version == "" { // go run, or no -ldflags
-		version.Version = "dev"
-	}
 	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes)
 }
 

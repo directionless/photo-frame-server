@@ -76,9 +76,13 @@ login; keep the server on your LAN.
 
 ## Running it
 
-Releases have binaries and a container image,
-`ghcr.io/directionless/photo-frame-server`. Endpoints: `/frame/<name>`,
-`/emulator/<name>`, `/healthz`, `/metrics` (Prometheus).
+Each release has static binaries for linux (amd64, arm64) and macOS (arm64),
+their `SHA256SUMS`, build provenance, and a container image,
+`ghcr.io/directionless/photo-frame-server:<version>`. Endpoints:
+`/frame/<name>`, `/emulator/<name>`, `/healthz`, `/metrics` (Prometheus).
+
+`photo-frame-server -version` prints the version, which `/metrics` also
+reports as `service_build_info`.
 
 ### Helm
 
@@ -105,8 +109,13 @@ photoVolumes:
 ## Development
 
 ```bash
-go test ./...
+make check   # gofmt, go vet, go mod tidy, tests, govulncheck: what CI runs
+make build   # ./photo-frame-server, versioned from git describe
+make dist    # every release binary and SHA256SUMS, in dist/
 ```
+
+`pre-commit install` sets up hooks that run the same checks on commit and
+push.
 
 Calendar screens have golden images in `pkg/render/testdata/golden`;
 regenerate them after an intended layout change with:
@@ -114,3 +123,15 @@ regenerate them after an intended layout change with:
 ```bash
 go test ./pkg/render/ -run TestGolden -update
 ```
+
+## Releasing
+
+```bash
+make release-patch   # or release-minor, release-major
+```
+
+That tags the next version and pushes the tag. The push runs
+`.github/workflows/release.yml`, which runs `make check` and `make dist`,
+pushes the image, and publishes the GitHub release with every asset in place.
+Turn on release immutability in the repository settings, so a published
+release's tag and assets can't change.
