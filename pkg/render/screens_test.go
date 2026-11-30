@@ -1,0 +1,245 @@
+package render
+
+import (
+	"bytes"
+	"flag"
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/directionless/photo-frame-server/pkg/calendar"
+)
+
+var update = flag.Bool("update", false, "rewrite golden images")
+
+var ny = func() *time.Location {
+	l, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	return l
+}()
+
+func d(day, h, m int) time.Time { return time.Date(2026, 11, day, h, m, 0, 0, ny) }
+
+func fixture() CalendarView {
+	ev := []calendar.Event{
+		{Title: "Grandma visiting", Start: d(28, 0, 0), End: time.Date(2026, 12, 2, 0, 0, 0, 0, ny), AllDay: true},
+		{Title: "Recycling day", Start: d(29, 0, 0), End: d(30, 0, 0), AllDay: true},
+		{Title: "Late movie", Start: d(29, 23, 30), End: d(30, 0, 30)},
+		{Title: strings.Repeat("Very long meeting title that goes on ", 4), Start: d(29, 16, 0), End: d(29, 17, 0)},
+		{Title: "Dentist", Start: d(30, 9, 0), End: d(30, 10, 0)},
+		{Title: "Book club", Start: time.Date(2026, 12, 3, 19, 0, 0, 0, ny), End: time.Date(2026, 12, 3, 21, 0, 0, 0, ny)},
+	}
+	for i := 0; i < 11; i++ {
+		ev = append(ev, calendar.Event{Title: fmt.Sprintf("Event %d", i+1), Start: d(29, 7+i, 15), End: d(29, 7+i, 45)})
+	}
+	return CalendarView{Now: d(29, 14, 32), Events: ev}
+}
+
+func TestGolden(t *testing.T) {
+	for _, screen := range []struct {
+		name string
+		fn   func(CalendarView, image.Point, Palette) *image.Paletted
+	}{{"today", Today}, {"week", Week}} {
+		for _, pal := range []Palette{Spectra6, Mono} {
+			for _, size := range []image.Point{{800, 480}, {480, 800}} {
+				name := fmt.Sprintf("%s-%s-%dx%d", screen.name, pal.Name, size.X, size.Y)
+				t.Run(name, func(t *testing.T) {
+					img := screen.fn(fixture(), size, pal)
+					if img.Bounds().Size() != size {
+						t.Fatalf("size %v, want %v", img.Bounds().Size(), size)
+					}
+					golden(t, name, img)
+				})
+			}
+		}
+	}
+}
+
+func golden(t *testing.T, name string, img *image.Paletted) {
+	t.Helper()
+	path := filepath.Join("testdata", "golden", name+".png")
+	if *update {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update to create)", err)
+	}
+	defer f.Close()
+	want, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := img.Bounds()
+	if want.Bounds() != b {
+		t.Fatalf("golden size %v, got %v", want.Bounds(), b)
+	}
+	diff := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r1, g1, b1, _ := img.At(x, y).RGBA()
+			r2, g2, b2, _ := want.At(x, y).RGBA()
+			if r1 != r2 || g1 != g2 || b1 != b2 {
+				diff++
+			}
+		}
+	}
+	if diff > 0 {
+		t.Errorf("%d pixels differ from %s (run with -update if the change is intended)", diff, path)
+	}
+}
+
+func TestOnlyPaletteColors(t *testing.T) {
+	for _, pal := range []Palette{Spectra6, Mono} {
+		for _, fn := range []func(CalendarView, image.Point, Palette) *image.Paletted{Today, Week} {
+			v := fixture()
+			v.Note = "Calendar unavailable"
+			img := fn(v, image.Pt(800, 480), pal)
+			for _, p := range img.Pix {
+				if int(p) >= len(pal.Colors) {
+					t.Fatalf("%s: index %d outside palette", pal.Name, p)
+				}
+			}
+		}
+	}
+}
+
+func TestOverflow(t *testing.T) {
+	v := CalendarView{Now: d(29, 0, 0)} // none of the events has ended
+	for i := 0; i < 30; i++ {
+		v.Events = append(v.Events, calendar.Event{Title: fmt.Sprintf("E%d", i), Start: d(29, 0, i), End: d(29, 0, i+1)})
+	}
+	lines, more := todayLines(v, 6)
+	if len(lines) != 6 || more != 24 {
+		t.Errorf("todayLines = %d lines, %d more; want 6, 24", len(lines), more)
+	}
+	lines, more = todayLines(v, 40)
+	if len(lines) != 30 || more != 0 {
+		t.Errorf("roomy todayLines = %d lines, %d more", len(lines), more)
+	}
+	// What the screen draws ends with a "+N more" line, and the counts add up.
+	drawn := todayDrawn(v, image.Pt(800, 480))
+	last := drawn[len(drawn)-1]
+	var n int
+	if _, err := fmt.Sscanf(last, "+%d more", &n); err != nil {
+		t.Fatalf("last drawn line %q is not +N more", last)
+	}
+	if shown := len(drawn) - 1; shown+n != 30 {
+		t.Errorf("%d shown + %d more != 30", shown, n)
+	}
+}
+
+func TestTodayOrder(t *testing.T) {
+	lines, _ := todayLines(fixture(), 50)
+	if !strings.HasPrefix(lines[0], "All day") || !strings.HasPrefix(lines[1], "All day") {
+		t.Errorf("all-day events not first: %q", lines[:2])
+	}
+	if !strings.HasPrefix(lines[2], "7:15") {
+		t.Errorf("first timed event = %q", lines[2])
+	}
+	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "23:30") {
+		t.Errorf("last event = %q", last)
+	}
+}
+
+func TestMultiDayOnEachDay(t *testing.T) {
+	days := weekDays(fixture())
+	has := func(i int, title string) bool {
+		for _, e := range days[i] {
+			if e.Title == title {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < 3; i++ {
+		if !has(i, "Grandma visiting") {
+			t.Errorf("day %d lacks the multi-day event", i)
+		}
+	}
+	if has(3, "Grandma visiting") {
+		t.Error("multi-day event shown on Dec 2, after it ended")
+	}
+	if !has(1, "Late movie") {
+		t.Error("event crossing midnight missing from the next day")
+	}
+	if !has(4, "Book club") {
+		t.Error("Dec 3 lacks Book club")
+	}
+}
+
+func TestDSTDay(t *testing.T) {
+	v := CalendarView{
+		Now:    time.Date(2026, 3, 8, 9, 0, 0, 0, ny),
+		Events: []calendar.Event{{Title: "Early", Start: time.Date(2026, 3, 8, 1, 30, 0, 0, ny), End: time.Date(2026, 3, 8, 3, 30, 0, 0, ny)}},
+	}
+	lines, _ := todayLines(v, 10)
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "1:30") {
+		t.Errorf("lines = %q", lines)
+	}
+}
+
+func TestPastEventsDropFirst(t *testing.T) {
+	drawn := todayDrawn(fixture(), image.Pt(800, 480)) // now is 14:32
+	if !slices.Contains(drawn, "14:15  Event 8") {
+		t.Errorf("current event missing from %q", drawn)
+	}
+	if slices.Contains(drawn, "7:15  Event 1") {
+		t.Errorf("an ended event is shown while later ones overflow: %q", drawn)
+	}
+	if !strings.HasPrefix(drawn[0], "All day") {
+		t.Errorf("all-day events should stay: %q", drawn)
+	}
+}
+
+func TestDateHeaderFallback(t *testing.T) {
+	face := Faces(40, true)
+	if got := dateHeader(face, d(29, 9, 0), 800); got != "Sunday, November 29" {
+		t.Errorf("wide header = %q", got)
+	}
+	if got := dateHeader(face, d(29, 9, 0), 250); got != "Sun, Nov 29" {
+		t.Errorf("narrow header = %q", got)
+	}
+}
+
+func TestDayShownDropsEnded(t *testing.T) {
+	v := fixture() // now 14:32 on the 29th
+	start, end := dayBounds(v.Now)
+	shown, more := dayShown(onDay(v.Events, start, end), v.Now, 6)
+	if len(shown)+more == 0 || len(shown) > 6 {
+		t.Fatalf("shown %d, more %d", len(shown), more)
+	}
+	for _, e := range shown {
+		if !e.AllDay && !e.End.After(v.Now) && more > 0 {
+			t.Errorf("ended event %q shown while others overflow", e.Title)
+		}
+	}
+	if len(shown)+more != len(onDay(v.Events, start, end))-countEnded(onDay(v.Events, start, end), v.Now) {
+		t.Errorf("counts don't add up: shown %d + more %d", len(shown), more)
+	}
+}
+
+func countEnded(evs []calendar.Event, now time.Time) int {
+	n := 0
+	for _, e := range evs {
+		if !e.AllDay && !e.End.After(now) {
+			n++
+		}
+	}
+	return n
+}
