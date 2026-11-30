@@ -370,6 +370,20 @@ func TestFrameChyronAndCountry(t *testing.T) {
 
 func TestChyronUnknownZoneWarns(t *testing.T) {
 	dir := t.TempDir()
+	zoneDir := filepath.Join(dir, "zoneinfo")
+	if err := os.MkdirAll(filepath.Join(zoneDir, "US"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for alias, canonical := range map[string]string{"Eastern": "New_York", "Pacific": "Los_Angeles"} {
+		data, err := os.ReadFile(filepath.Join("/usr/share/zoneinfo/America", canonical))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(zoneDir, "US", alias), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("ZONEINFO", zoneDir)
 	frame := func(name, tz, extra string) string {
 		return fmt.Sprintf(`  %s:
     type: esp32-photoframe
