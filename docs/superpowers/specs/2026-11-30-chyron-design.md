@@ -105,7 +105,7 @@ copy date, which would be confidently wrong.
      cities reach further, roughly like their real extent. Chosen
      2026-11-30 from 18 test points around Boston, New York/New Jersey,
      Lisbon, Vancouver and Chicago: it kept Cambridge, Somerville and Boston
-     apart, put midtown in New York City and kept Weehawken and Hoboken. It
+     apart, put midtown in Manhattan (a GeoNames town) rather than Weehawken, and kept Weehawken and Hoboken. It
      still names central Lisbon "Baixa" (a real GeoNames town of 12,765, which
      the owner accepted), and a point on the Jersey City waterfront comes
      out as New York City because GeoNames puts Jersey City's point 3 km
