@@ -1,13 +1,19 @@
 package photos
 
 import (
+	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
-	"os"
+	"io"
 
 	"golang.org/x/image/draw"
 )
+
+// headerPeek is how much of a photo Prepare buffers to read its size and
+// orientation before the full decode.
+const headerPeek = 256 << 10
 
 // maxPixels skips photos too large to decode safely in a small pod.
 var maxPixels = 64_000_000
@@ -16,23 +22,27 @@ var maxPixels = 64_000_000
 // biggest allocation the server makes.
 var renderSlot = make(chan struct{}, 1)
 
-// Prepare loads a photo and returns it at exactly size, cropped to cover,
+// Prepare reads a photo from r and returns it at exactly size, cropped to cover,
 // with its EXIF orientation applied. It decodes once at full size, shrinks
 // cheaply to about twice the target, resizes well from there, and rotates
 // only the small result.
-func Prepare(path string, size image.Point) (image.Image, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
+func Prepare(r io.Reader, size image.Point) (image.Image, error) {
+	br := bufio.NewReaderSize(r, headerPeek)
+	head, err := br.Peek(headerPeek)
+	if err != nil && err != io.EOF && err != bufio.ErrBufferFull {
 		return nil, err
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(head))
 	if err != nil {
-		return nil, fmt.Errorf("decode %s: %w", path, err)
+		if len(head) == headerPeek {
+			return nil, errors.New("image size header not within the first 256 KB")
+		}
+		return nil, fmt.Errorf("decode: %w", err)
 	}
 	if cfg.Width*cfg.Height > maxPixels {
-		return nil, fmt.Errorf("%s is %d×%d, over the %d MP limit", path, cfg.Width, cfg.Height, maxPixels/1_000_000)
+		return nil, fmt.Errorf("%d×%d is over the %d MP limit", cfg.Width, cfg.Height, maxPixels/1_000_000)
 	}
-	o := Orientation(bytes.NewReader(b))
+	o := Orientation(bytes.NewReader(head))
 	target := size
 	if o >= 5 { // rotated 90°: scale to the swapped size, rotate after
 		target = image.Pt(size.Y, size.X)
@@ -40,9 +50,9 @@ func Prepare(path string, size image.Point) (image.Image, error) {
 
 	renderSlot <- struct{}{}
 	defer func() { <-renderSlot }()
-	img, _, err := image.Decode(bytes.NewReader(b))
+	img, _, err := image.Decode(br)
 	if err != nil {
-		return nil, fmt.Errorf("decode %s: %w", path, err)
+		return nil, fmt.Errorf("decode: %w", err)
 	}
 	src := coverRect(img.Bounds(), target)
 	if src.Dx() > 2*target.X && src.Dy() > 2*target.Y {

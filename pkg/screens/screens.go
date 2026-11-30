@@ -11,6 +11,7 @@ import (
 	"hash/fnv"
 	"image"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/calendar"
@@ -69,7 +70,7 @@ func renderPhoto(f *Frame, st mode.State, size image.Point) (Output, mode.State)
 		if i == maxTries {
 			break
 		}
-		img, err := photos.Prepare(f.Photos.Path(name), size)
+		img, err := prepareFile(f.Photos.Path(name), size)
 		if err != nil {
 			slog.Warn("skipping photo", "frame", f.Name, "photo", name, "err", err)
 			continue
@@ -83,6 +84,15 @@ func renderPhoto(f *Frame, st mode.State, size image.Point) (Output, mode.State)
 	}
 	msg := render.Message(size, f.Device.Palette, "No photos", f.Photos.Root())
 	return bmpOutput(render.ToNative(msg), hashOf([]byte("no photos:"+f.Photos.Root()+fmt.Sprint(size)))), st
+}
+
+func prepareFile(path string, size image.Point) (image.Image, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return photos.Prepare(file, size)
 }
 
 func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time, size image.Point, portrait bool) Output {
