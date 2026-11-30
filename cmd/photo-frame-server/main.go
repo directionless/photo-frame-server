@@ -161,7 +161,7 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 			Name:     name,
 			Device:   dev,
 			Want:     mode.Want{Timezone: fc.POSIXTimezone(), PhotoSchedule: fc.PhotoSchedule, Loc: fc.Location()},
-			Photos:   folder,
+			Photos:   photos.NewPool(folder),
 			Calendar: src,
 			Loc:      fc.Location(),
 		}

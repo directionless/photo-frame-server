@@ -11,17 +11,17 @@ import (
 	"hash/fnv"
 	"image"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/calendar"
 	"github.com/directionless/photo-frame-server/pkg/device"
+	"github.com/directionless/photo-frame-server/pkg/metrics"
 	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/photos"
 	"github.com/directionless/photo-frame-server/pkg/render"
 )
 
-// maxTries is how many photos Render tries before giving up on the folder.
+// maxTries is how many photos Render tries before giving up on the pool.
 const maxTries = 5
 
 // Frame is everything needed to draw for one configured frame.
@@ -29,7 +29,7 @@ type Frame struct {
 	Name     string
 	Device   device.Device
 	Want     mode.Want
-	Photos   *photos.Folder   // shared between frames with the same path
+	Photos   *photos.Pool     // its folders are shared between frames with the same path
 	Calendar *calendar.Source // nil if no calendars; shared per identical URL list
 	Loc      *time.Location
 }
@@ -45,7 +45,7 @@ type Output struct {
 
 // Render produces what st.Mode should show, at the device's size and colors.
 // portrait swaps width and height; BMPs are always returned in the panel's
-// native orientation. It returns st updated: when the photo folder's contents
+// native orientation. It returns st updated: when the photo pool's contents
 // changed since st.ListHash, the shuffle restarts with a new seed.
 func Render(ctx context.Context, f *Frame, st mode.State, now time.Time, portrait bool) (Output, mode.State) {
 	size := f.Device.Size
@@ -53,46 +53,47 @@ func Render(ctx context.Context, f *Frame, st mode.State, now time.Time, portrai
 		size = image.Pt(size.Y, size.X)
 	}
 	if st.Mode == mode.Photo {
-		return renderPhoto(f, st, size)
+		return renderPhoto(ctx, f, st, size)
 	}
 	return renderCalendar(ctx, f, st, now.In(f.Loc), size, portrait), st
 }
 
-func renderPhoto(f *Frame, st mode.State, size image.Point) (Output, mode.State) {
-	files, err := f.Photos.List()
-	if err != nil {
-		slog.Warn("photo folder unreadable", "frame", f.Name, "folder", f.Photos.Root(), "err", err)
-	}
-	if h := photos.ListHash(files); h != st.ListHash {
+func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point) (Output, mode.State) {
+	list, h, _ := f.Photos.List(ctx)
+	if h != st.ListHash {
 		st.Seed, st.Pos, st.ListHash = reseed(st.Seed, h), 0, h
 	}
-	for i, name := range photos.Pick(files, st.Seed, st.Pos) {
+	for i, p := range photos.Pick(list, st.Seed, st.Pos) {
 		if i == maxTries {
 			break
 		}
-		img, err := prepareFile(f.Photos.Path(name), size)
+		img, err := preparePhoto(ctx, p, size)
 		if err != nil {
-			slog.Warn("skipping photo", "frame", f.Name, "photo", name, "err", err)
+			slog.Warn("skipping photo", "frame", f.Name, "source", p.Source.String(), "photo", p.Name, "err", err)
 			continue
 		}
 		var buf bytes.Buffer
 		if err := photos.EncodeJPEG(&buf, img); err != nil {
-			slog.Warn("encoding photo failed", "frame", f.Name, "photo", name, "err", err)
+			slog.Warn("encoding photo failed", "frame", f.Name, "source", p.Source.String(), "photo", p.Name, "err", err)
 			continue
 		}
 		return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, st
 	}
-	msg := render.Message(size, f.Device.Palette, "No photos", f.Photos.Root())
-	return bmpOutput(render.ToNative(msg), hashOf([]byte("no photos:"+f.Photos.Root()+fmt.Sprint(size)))), st
+	where := f.Photos.String()
+	msg := render.Message(size, f.Device.Palette, "No photos", where)
+	return bmpOutput(render.ToNative(msg), hashOf([]byte("no photos:"+where+fmt.Sprint(size)))), st
 }
 
-func prepareFile(path string, size image.Point) (image.Image, error) {
-	file, err := os.Open(path)
+// preparePhoto opens p from its source and prepares it, closing it before
+// returning.
+func preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (image.Image, error) {
+	r, err := p.Source.Open(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	return photos.Prepare(file, size)
+	defer r.Close()
+	metrics.Activity(metrics.PhotoFetch)
+	return photos.Prepare(r, size)
 }
 
 func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time, size image.Point, portrait bool) Output {

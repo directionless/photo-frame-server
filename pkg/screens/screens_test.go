@@ -61,10 +61,20 @@ func newFrame(t *testing.T, dir string, cal *calendar.Source) *Frame {
 		Name:     "den",
 		Device:   d,
 		Want:     mode.Want{Timezone: "EST5EDT,M3.2.0,M11.1.0", PhotoSchedule: []string{"0 * *"}, Loc: ny},
-		Photos:   photos.NewFolder(dir),
+		Photos:   photos.NewPool(photos.NewFolder(dir)),
 		Calendar: cal,
 		Loc:      ny,
 	}
+}
+
+// listing returns a fresh pool's photos and hash for dir.
+func listing(t *testing.T, dir string) ([]photos.Photo, uint32) {
+	t.Helper()
+	list, h, failed := photos.NewPool(photos.NewFolder(dir)).List(context.Background())
+	if failed {
+		t.Fatalf("listing %s failed", dir)
+	}
+	return list, h
 }
 
 func decodeJPEG(t *testing.T, b []byte) image.Image {
@@ -86,7 +96,8 @@ func decodeBMP(t *testing.T, b []byte) image.Image {
 }
 
 func TestRenderPhoto(t *testing.T) {
-	f := newFrame(t, photoDir(t, "a.jpg", "b.jpg"), nil)
+	dir := photoDir(t, "a.jpg", "b.jpg")
+	f := newFrame(t, dir, nil)
 	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true}, at(14, 0), false)
 	if out.ContentType != "image/jpeg" {
 		t.Fatalf("content type %q", out.ContentType)
@@ -94,7 +105,7 @@ func TestRenderPhoto(t *testing.T) {
 	if b := decodeJPEG(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
 		t.Errorf("photo is %v", b)
 	}
-	if st.ListHash != photos.ListHash([]string{"a.jpg", "b.jpg"}) {
+	if _, h := listing(t, dir); st.ListHash != h {
 		t.Error("state ListHash not set")
 	}
 }
@@ -130,12 +141,12 @@ func TestRenderSkipsBadPhoto(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFrame(t, dir, nil)
-	files := []string{"bad.jpg", "good.jpg"}
+	list, h := listing(t, dir)
 	// Find a position whose first pick is the bad file.
 	var st mode.State
 	for seed := uint32(1); ; seed++ {
-		if photos.Pick(files, seed, 0)[0] == "bad.jpg" {
-			st = mode.State{Mode: mode.Photo, Seed: seed, ListHash: photos.ListHash(files), Valid: true}
+		if photos.Pick(list, seed, 0)[0].Name == "bad.jpg" {
+			st = mode.State{Mode: mode.Photo, Seed: seed, ListHash: h, Valid: true}
 			break
 		}
 	}
@@ -200,9 +211,11 @@ func TestCalendarContent(t *testing.T) {
 func TestFolderChangeReseeds(t *testing.T) {
 	dir := photoDir(t, "a.jpg", "b.jpg")
 	f := newFrame(t, dir, nil)
-	st := mode.State{Mode: mode.Photo, Seed: 9, Pos: 5, ListHash: photos.ListHash([]string{"a.jpg"}), Valid: true}
+	_, before := listing(t, photoDir(t, "a.jpg"))
+	_, after := listing(t, dir)
+	st := mode.State{Mode: mode.Photo, Seed: 9, Pos: 5, ListHash: before, Valid: true}
 	_, got := Render(context.Background(), f, st, at(14, 0), false)
-	if got.Pos != 0 || got.Seed == 9 || got.ListHash != photos.ListHash([]string{"a.jpg", "b.jpg"}) {
+	if got.Pos != 0 || got.Seed == 9 || got.ListHash != after {
 		t.Errorf("state after folder change = %+v", got)
 	}
 	_, same := Render(context.Background(), f, got, at(15, 0), false)

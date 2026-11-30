@@ -1,14 +1,17 @@
-// Package photos lists a folder of photos, picks the next one in a shuffled
-// order, and prepares it for a frame.
+// Package photos lists photos from a frame's sources, picks the next one in a
+// shuffled order, and prepares it for a frame.
 package photos
 
 import (
-	"hash/fnv"
+	"context"
+	"io"
 	"io/fs"
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,37 +28,44 @@ var photoExt = map[string]bool{".jpg": true, ".jpeg": true, ".png": true}
 // and snapshots.
 var skipDirs = map[string]bool{"@eaDir": true, "#recycle": true, "#snapshot": true, "@Recycle": true, ".snapshot": true}
 
-// Folder is a directory of photos, subdirectories included. It is safe for
-// concurrent use.
+// Folder is a directory of photos, subdirectories included. It is a Source
+// and safe for concurrent use.
 type Folder struct {
 	root string
 
 	mu     sync.Mutex
-	files  []string
+	photos []Photo
 	listed time.Time
 }
 
 // NewFolder returns a Folder rooted at root.
 func NewFolder(root string) *Folder { return &Folder{root: root} }
 
-// Root is the folder's path.
-func (f *Folder) Root() string { return f.root }
+// String is the folder's path.
+func (f *Folder) String() string { return f.root }
 
-// Path returns the full path of a file from List.
-func (f *Folder) Path(rel string) string { return filepath.Join(f.root, filepath.FromSlash(rel)) }
+// Open opens a photo from List.
+func (f *Folder) Open(_ context.Context, p Photo) (io.ReadCloser, error) {
+	return os.Open(filepath.Join(f.root, filepath.FromSlash(p.Name)))
+}
 
-// List returns the photos' paths relative to the root, with forward slashes,
-// sorted. Hidden files and folders (including macOS "._" files) and NAS
-// housekeeping folders are skipped, as are subfolders that can't be read. If
-// the root itself can't be read, the last good listing is returned.
-func (f *Folder) List() ([]string, error) {
+// List returns the folder's photos, named by their paths relative to the root
+// with forward slashes. Hidden files and folders (including macOS "._" files)
+// and NAS housekeeping folders are skipped, as are subfolders that can't be
+// read. If the root itself can't be read, the last good listing is returned.
+// A photo's fingerprint is its absolute path, size and modification time.
+func (f *Folder) List(context.Context) ([]Photo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.files != nil && time.Since(f.listed) < relist {
-		return f.files, nil
+	if f.photos != nil && time.Since(f.listed) < relist {
+		return f.photos, nil
 	}
-	var files []string
-	err := filepath.WalkDir(f.root, func(p string, d fs.DirEntry, err error) error {
+	abs, err := filepath.Abs(f.root)
+	if err != nil {
+		return nil, err
+	}
+	photos := []Photo{}
+	err = filepath.WalkDir(f.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == f.root {
 				return err
@@ -77,31 +87,39 @@ func (f *Folder) List() ([]string, error) {
 		if err != nil {
 			return err
 		}
-		files = append(files, filepath.ToSlash(rel))
+		info, err := d.Info()
+		if err != nil {
+			slog.Warn("skipping unreadable path in photo folder", "folder", f.root, "path", p, "err", err)
+			return nil
+		}
+		photos = append(photos, Photo{
+			Source: f,
+			Name:   filepath.ToSlash(rel),
+			Fingerprint: "file:" + filepath.Join(abs, rel) + ":" + strconv.FormatInt(info.Size(), 10) +
+				":" + strconv.FormatInt(info.ModTime().UnixNano(), 10),
+		})
 		return nil
 	})
 	if err != nil {
-		if len(f.files) > 0 {
+		if len(f.photos) > 0 {
 			slog.Warn("photo folder unreadable; using the last listing", "folder", f.root, "err", err)
-			return f.files, nil
+			return f.photos, nil
 		}
 		return nil, err
 	}
-	slices.Sort(files)
-	if files == nil {
-		files = []string{}
-	}
-	f.files, f.listed = files, time.Now()
+	slices.SortFunc(photos, func(a, b Photo) int { return strings.Compare(a.Name, b.Name) })
+	f.photos, f.listed = photos, time.Now()
 	metrics.Activity(metrics.PhotoList)
-	return files, nil
+	return photos, nil
 }
 
-// Pick returns files in the order to try for position pos: the chosen photo
-// first, then the rest of its shuffle, so the caller can fall back when a file
-// won't decode. Each run of len(files) positions is one shuffle (seeded by
-// seed and the run number), so every photo shows once before any repeats.
-func Pick(files []string, seed, pos uint32) []string {
-	n := len(files)
+// Pick returns photos in the order to try for position pos: the chosen photo
+// first, then the rest of its shuffle, so the caller can fall back when one
+// won't open or decode. Each run of len(photos) positions is one shuffle
+// (seeded by seed and the run number), so every photo shows once before any
+// repeats.
+func Pick(photos []Photo, seed, pos uint32) []Photo {
+	n := len(photos)
 	if n == 0 {
 		return nil
 	}
@@ -110,20 +128,11 @@ func Pick(files []string, seed, pos uint32) []string {
 	perm := rand.New( //nolint:gosec // see above
 		rand.NewPCG(mix(uint64(seed)), mix(gen^0x9e3779b97f4a7c15))).Perm(n)
 	start := int(uint64(pos) % uint64(n)) //nolint:gosec // less than n, an int
-	out := make([]string, n)
+	out := make([]Photo, n)
 	for i := range out {
-		out[i] = files[perm[(start+i)%n]]
+		out[i] = photos[perm[(start+i)%n]]
 	}
 	return out
-}
-
-// ListHash identifies a set of files regardless of order.
-func ListHash(files []string) uint32 {
-	sorted := slices.Clone(files)
-	slices.Sort(sorted)
-	h := fnv.New32a()
-	h.Write([]byte(strings.Join(sorted, "\n")))
-	return h.Sum32()
 }
 
 // mix is splitmix64's finalizer: it spreads small, adjacent seeds apart so

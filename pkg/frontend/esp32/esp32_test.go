@@ -65,7 +65,7 @@ func testFrame(t *testing.T) (*screens.Frame, string) {
 		Name:     "den",
 		Device:   d,
 		Want:     mode.Want{Timezone: "EST5EDT,M3.2.0,M11.1.0", PhotoSchedule: []string{"0 * *"}, Loc: ny},
-		Photos:   photos.NewFolder(dir),
+		Photos:   photos.NewPool(photos.NewFolder(dir)),
 		Calendar: calendar.NewSource([]string{srv.URL}, ny, srv.Client()),
 		Loc:      ny,
 	}, dir
@@ -208,7 +208,7 @@ func TestFolderChangeReshuffles(t *testing.T) {
 	first := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 0, 2)})
 	second := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 2), IfNoneMatch: first.ETag})
 	writeJPEGs(t, dir, "d.jpg")
-	f.Photos = photos.NewFolder(dir) // skip the listing cache
+	f.Photos = photos.NewPool(photos.NewFolder(dir)) // skip the listing cache
 	third := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(16, 0, 2), IfNoneMatch: second.ETag})
 	before, after := mode.DecodeETag(second.ETag), mode.DecodeETag(third.ETag)
 	if after.Pos != 0 || after.Seed == before.Seed {

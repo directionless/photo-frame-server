@@ -16,9 +16,10 @@ const (
 	Serve         = "serve"
 	CalendarFetch = "calendar_fetch"
 	PhotoList     = "photo_list"
+	PhotoFetch    = "photo_fetch"
 )
 
-var activities = map[string]bool{Serve: true, CalendarFetch: true, PhotoList: true}
+var activities = map[string]bool{Serve: true, CalendarFetch: true, PhotoList: true, PhotoFetch: true}
 
 var lastActivity = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 	Name: "service_last_activity_timestamp_seconds",

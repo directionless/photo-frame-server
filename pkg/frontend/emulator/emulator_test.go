@@ -37,7 +37,7 @@ func testHandler(t *testing.T) http.Handler {
 		Name:   "living-room",
 		Device: d,
 		Want:   mode.Want{Timezone: "EST5EDT,M3.2.0,M11.1.0", PhotoSchedule: []string{"0 * *"}, Loc: ny},
-		Photos: photos.NewFolder(dir),
+		Photos: photos.NewPool(photos.NewFolder(dir)),
 		Loc:    ny,
 	}
 	return Handler(&esp32.Server{}, map[string]*screens.Frame{"living-room": f})

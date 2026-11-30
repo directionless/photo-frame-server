@@ -64,7 +64,7 @@ type State struct {
 	ConfigHash uint32    // hash of the last pushed Push
 	Seed       uint32    // shuffle seed, random per frame
 	Pos        uint32    // position in the photo sequence; see photos.Pick
-	ListHash   uint32    // photos.ListHash of the folder when Seed was chosen
+	ListHash   uint32    // hash of the photo pool's listing when Seed was chosen
 	Content    [4]byte   // hash of what's on screen; set by caller, used for 304
 	Valid      bool      // false = no prior state
 }

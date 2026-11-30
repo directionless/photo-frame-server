@@ -2,6 +2,7 @@ package photos
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"image"
 	"image/color"
@@ -81,28 +82,91 @@ func TestListSkipsJunk(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, dir, "c.png", pngBuf.Bytes())
-	got, err := NewFolder(dir).List()
+	got, err := NewFolder(dir).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"B.JPEG", "a.jpg", "c.png", "sub/e.jpg"}
-	if !slices.Equal(got, want) {
-		t.Errorf("List = %q, want %q", got, want)
+	if !slices.Equal(photoNames(got), want) {
+		t.Errorf("List = %q, want %q", photoNames(got), want)
 	}
 }
 
 func TestListMissingDir(t *testing.T) {
-	if _, err := NewFolder(filepath.Join(t.TempDir(), "nope")).List(); err == nil {
+	if _, err := NewFolder(filepath.Join(t.TempDir(), "nope")).List(context.Background()); err == nil {
 		t.Error("missing folder listed without error")
 	}
 }
 
-func names(n int) []string {
-	var out []string
-	for i := 0; i < n; i++ {
-		out = append(out, "p"+strconv.Itoa(i)+".jpg")
+// photoNames returns each photo's Name.
+func photoNames(ps []Photo) []string {
+	out := []string{}
+	for _, p := range ps {
+		out = append(out, p.Name)
 	}
 	return out
+}
+
+func names(n int) []Photo {
+	var out []Photo
+	for i := 0; i < n; i++ {
+		out = append(out, Photo{Name: "p" + strconv.Itoa(i) + ".jpg"})
+	}
+	return out
+}
+
+func TestFolderPhotos(t *testing.T) {
+	dir := t.TempDir()
+	body := jpegWithOrientation(t, 4, 4, 0, nil)
+	writeFile(t, dir, "sub/a.jpg", body)
+	f := NewFolder(dir)
+	if f.String() != dir {
+		t.Errorf("String = %q, want %q", f.String(), dir)
+	}
+	ctx := context.Background()
+	got, err := f.List(ctx)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("List = %v, %v", got, err)
+	}
+	p := got[0]
+	if p.Name != "sub/a.jpg" || p.Source != Source(f) {
+		t.Errorf("photo = %+v", p)
+	}
+	path, err := filepath.Abs(filepath.Join(dir, "sub", "a.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "file:" + path + ":" + strconv.Itoa(len(body)) + ":" + strconv.FormatInt(fi.ModTime().UnixNano(), 10)
+	if p.Fingerprint != want {
+		t.Errorf("Fingerprint = %q, want %q", p.Fingerprint, want)
+	}
+	rc, err := f.Open(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := io.ReadAll(rc)
+	if cerr := rc.Close(); cerr != nil {
+		t.Error(cerr)
+	}
+	if err != nil || !bytes.Equal(read, body) {
+		t.Errorf("Open read %d bytes, %v; want the file's %d", len(read), err, len(body))
+	}
+
+	if err := os.Chtimes(path, time.Time{}, fi.ModTime().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f.listed = time.Time{} // force a re-list
+	again, err := f.List(ctx)
+	if err != nil || len(again) != 1 {
+		t.Fatalf("List = %v, %v", again, err)
+	}
+	if again[0].Fingerprint == p.Fingerprint {
+		t.Error("touching the file did not change its fingerprint")
+	}
 }
 
 func TestPickStable(t *testing.T) {
@@ -114,7 +178,7 @@ func TestPickStable(t *testing.T) {
 	seen := map[string]bool{}
 	var first []string
 	for pos := uint32(0); pos < 30; pos++ {
-		p := Pick(files, 42, pos)[0]
+		p := Pick(files, 42, pos)[0].Name
 		first = append(first, p)
 		seen[p] = true
 	}
@@ -123,7 +187,7 @@ func TestPickStable(t *testing.T) {
 	}
 	var second []string
 	for pos := uint32(30); pos < 60; pos++ {
-		second = append(second, Pick(files, 42, pos)[0])
+		second = append(second, Pick(files, 42, pos)[0].Name)
 	}
 	if slices.Equal(first, second) {
 		t.Error("position 30 did not start a new order")
@@ -146,26 +210,15 @@ func TestPickDiffersBySeed(t *testing.T) {
 func TestPickFallbackOrder(t *testing.T) {
 	files := names(12)
 	got := Pick(files, 5, 17)
-	sorted := slices.Clone(got)
+	sorted := photoNames(got)
 	slices.Sort(sorted)
-	want := slices.Clone(files)
+	want := photoNames(files)
 	slices.Sort(want)
 	if !slices.Equal(sorted, want) {
-		t.Errorf("Pick is not a permutation: %q", got)
+		t.Errorf("Pick is not a permutation: %q", sorted)
 	}
 	if Pick(nil, 5, 0) != nil {
 		t.Error("Pick of no files should be nil")
-	}
-}
-
-func TestListHash(t *testing.T) {
-	a := []string{"a.jpg", "b.jpg", "c.jpg"}
-	b := []string{"c.jpg", "a.jpg", "b.jpg"}
-	if ListHash(a) != ListHash(b) {
-		t.Error("order changed the hash")
-	}
-	if ListHash(a) == ListHash(append(slices.Clone(a), "d.jpg")) {
-		t.Error("adding a file did not change the hash")
 	}
 }
 
@@ -332,12 +385,12 @@ func TestListSkipsNASJunk(t *testing.T) {
 	for _, n := range []string{"a.jpg", "@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", "#recycle/old.jpg", "#snapshot/x/b.jpg", "sub/@eaDir/c.jpg", "sub/c.jpg"} {
 		writeFile(t, dir, n, j)
 	}
-	got, err := NewFolder(dir).List()
+	got, err := NewFolder(dir).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"a.jpg", "sub/c.jpg"}; !slices.Equal(got, want) {
-		t.Errorf("List = %q, want %q", got, want)
+	if want := []string{"a.jpg", "sub/c.jpg"}; !slices.Equal(photoNames(got), want) {
+		t.Errorf("List = %q, want %q", photoNames(got), want)
 	}
 }
 
@@ -355,12 +408,12 @@ func TestListUnreadableSubfolder(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	got, err := NewFolder(dir).List()
+	got, err := NewFolder(dir).List(context.Background())
 	if err != nil {
 		t.Fatalf("one unreadable subfolder failed the listing: %v", err)
 	}
-	if want := []string{"a.jpg"}; !slices.Equal(got, want) {
-		t.Errorf("List = %q, want %q", got, want)
+	if want := []string{"a.jpg"}; !slices.Equal(photoNames(got), want) {
+		t.Errorf("List = %q, want %q", photoNames(got), want)
 	}
 }
 
@@ -368,15 +421,15 @@ func TestListKeepsLastGoodOnError(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 4, 4, 0, nil))
 	f := NewFolder(dir)
-	if _, err := f.List(); err != nil {
+	if _, err := f.List(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	f.listed = time.Time{} // force a re-list
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.List()
-	if err != nil || !slices.Equal(got, []string{"a.jpg"}) {
+	got, err := f.List(context.Background())
+	if err != nil || !slices.Equal(photoNames(got), []string{"a.jpg"}) {
 		t.Errorf("after the folder vanished: %q, %v; want the last good listing", got, err)
 	}
 }
