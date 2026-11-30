@@ -383,7 +383,7 @@ func TestChyronUnknownZoneWarns(t *testing.T) {
 	}
 	chyron := "    chyron: true\n"
 	body := "frames:\n" +
-		frame("alias", "America/New_York", chyron) +
+		frame("noncountry", "CET", chyron) +
 		frame("utc", "UTC", chyron) +
 		frame("etc", "Etc/GMT+5", chyron) +
 		frame("known", "Europe/London", chyron) +
@@ -405,7 +405,7 @@ func TestChyronUnknownZoneWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := logs.String()
-	if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "frame=alias") || !strings.Contains(out, "timezone=America/New_York") {
+	if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "frame=noncountry") || !strings.Contains(out, "timezone=CET") {
 		t.Errorf("want one warning naming frame alias and America/New_York, got:\n%s", out)
 	}
 }
