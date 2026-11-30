@@ -82,7 +82,7 @@ func renderPhoto(f *Frame, st mode.State, size image.Point) (Output, mode.State)
 		return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, st
 	}
 	msg := render.Message(size, f.Device.Palette, "No photos", f.Photos.Root())
-	return bmpOutput(msg, hashOf([]byte("no photos:"+f.Photos.Root()+fmt.Sprint(size)))), st
+	return bmpOutput(render.ToNative(msg), hashOf([]byte("no photos:"+f.Photos.Root()+fmt.Sprint(size)))), st
 }
 
 func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time, size image.Point, portrait bool) Output {

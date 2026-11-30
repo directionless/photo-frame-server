@@ -217,3 +217,11 @@ func TestNoteText(t *testing.T) {
 		t.Errorf("ok: %q", got)
 	}
 }
+
+func TestRenderEmptyFolderPortraitIsNative(t *testing.T) {
+	f := newFrame(t, t.TempDir(), nil)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), true)
+	if b := decodeBMP(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
+		t.Errorf("portrait No-photos BMP is %v, want native 800×480", b)
+	}
+}
