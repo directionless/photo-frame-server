@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -128,6 +129,38 @@ func TestRenderEmptyFolder(t *testing.T) {
 		if b := decodeBMP(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
 			t.Errorf("message is %v", b)
 		}
+	}
+}
+
+// emptySource is a source (such as an empty iCloud album) that lists no photos.
+type emptySource struct{}
+
+func (emptySource) String() string { return "empty album" }
+func (emptySource) List(context.Context) ([]photos.Photo, error) {
+	return nil, nil
+}
+func (emptySource) Open(context.Context, photos.Photo) (io.ReadCloser, error) {
+	return nil, os.ErrNotExist
+}
+
+func TestRenderEmptySourceOnly(t *testing.T) {
+	f := newFrame(t, t.TempDir(), nil)
+	f.Photos = photos.NewPool(emptySource{})
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	if out.ContentType != "image/bmp" {
+		t.Fatalf("content type %q", out.ContentType)
+	}
+	if b := decodeBMP(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
+		t.Errorf("message is %v", b)
+	}
+}
+
+func TestRenderEmptyAlbumWithFolder(t *testing.T) {
+	f := newFrame(t, t.TempDir(), nil)
+	f.Photos = photos.NewPool(emptySource{}, photos.NewFolder(photoDir(t, "a.jpg")))
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	if out.ContentType != "image/jpeg" {
+		t.Fatalf("content type %q, want the folder's photo", out.ContentType)
 	}
 }
 

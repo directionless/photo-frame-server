@@ -185,19 +185,75 @@ func TestVersionFlag(t *testing.T) {
 
 func TestPhotoSourcesShared(t *testing.T) {
 	var ps photoSources
-	a, err := ps.source(config.PhotoSource{Directory: "/p"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := ps.source(config.PhotoSource{Directory: "/p"})
-	c, _ := ps.source(config.PhotoSource{Directory: "/q"})
+	a := ps.source(config.PhotoSource{Directory: "/p"}, "x")
+	b := ps.source(config.PhotoSource{Directory: "/p"}, "y")
+	c := ps.source(config.PhotoSource{Directory: "/q"}, "z")
 	if a != b {
 		t.Error("same directory gave different sources")
 	}
 	if a == c {
 		t.Error("different directories shared a source")
 	}
-	if _, err := ps.source(config.PhotoSource{ICloud: "https://www.icloud.com/sharedalbum/#SECRETTOKEN"}); err == nil || strings.Contains(err.Error(), "SECRETTOKEN") {
-		t.Errorf("icloud error = %v", err)
+}
+
+// iCloudConfig loads a config whose frames b and a each list the albums
+// ALBUM1 (and, for a, ALBUM2 after it) plus a folder.
+func iCloudConfig(t *testing.T) *config.Config {
+	t.Helper()
+	dir := t.TempDir()
+	body := fmt.Sprintf(`
+frames:
+  b:
+    type: esp32-photoframe
+    device: reterminal-e1002
+    token: tb
+    timezone: America/New_York
+    photo_schedule: ["0 * *"]
+    photos:
+      - directory: %[1]s
+      - icloud: "https://www.icloud.com/sharedalbum/#ALBUM1"
+  a:
+    type: esp32-photoframe
+    device: reterminal-e1002
+    token: ta
+    timezone: America/New_York
+    photo_schedule: ["0 * *"]
+    photos:
+      - directory: %[1]s
+      - icloud: "https://www.icloud.com/sharedalbum/#ALBUM2"
+      - icloud: "https://www.icloud.com/sharedalbum/#ALBUM1"
+`, dir)
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestPhotoSourcesICloudShared(t *testing.T) {
+	cfg := iCloudConfig(t)
+	ps := photoSources{client: http.DefaultClient}
+	a1 := ps.source(cfg.Frames["a"].Photos[2], "frames.a.photos[2]")
+	b1 := ps.source(cfg.Frames["b"].Photos[1], "frames.b.photos[1]")
+	a2 := ps.source(cfg.Frames["a"].Photos[1], "frames.a.photos[1]")
+	if a1 != b1 {
+		t.Error("same link gave different albums")
+	}
+	if a1 == a2 {
+		t.Error("different links shared an album")
+	}
+	got := b1.String()
+	if !strings.Contains(got, "frames.a.photos[2]") || strings.Contains(got, "ALBUM1") {
+		t.Errorf("album name = %q, want the first declaration's label and no token", got)
+	}
+}
+
+func TestMuxICloudSources(t *testing.T) {
+	if _, err := newMux(iCloudConfig(t), http.DefaultClient); err != nil {
+		t.Fatalf("icloud entries rejected: %v", err)
 	}
 }

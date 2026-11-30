@@ -128,13 +128,25 @@ func handler(cfg *config.Config, client *http.Client, logger *slog.Logger, debug
 // photoSources makes one photos.Source per distinct config entry (type and
 // value), so frames listing the same entry share its listing and cache.
 type photoSources struct {
+	client  *http.Client
 	folders map[string]*photos.Folder
+	albums  map[string]*photos.ICloudAlbum // by album token
 }
 
-func (ps *photoSources) source(e config.PhotoSource) (photos.Source, error) {
+// source returns the source for e. label says where e is configured; an album
+// shared by several frames keeps the label of the first.
+func (ps *photoSources) source(e config.PhotoSource, label string) photos.Source {
 	if e.ICloud != "" {
-		// Never include the link: it is a secret.
-		return nil, errors.New("icloud sources are not supported yet")
+		token := e.ICloudToken()
+		if ps.albums == nil {
+			ps.albums = map[string]*photos.ICloudAlbum{}
+		}
+		a := ps.albums[token]
+		if a == nil {
+			a = photos.NewICloudAlbum(token, label, ps.client)
+			ps.albums[token] = a
+		}
+		return a
 	}
 	if ps.folders == nil {
 		ps.folders = map[string]*photos.Folder{}
@@ -144,7 +156,7 @@ func (ps *photoSources) source(e config.PhotoSource) (photos.Source, error) {
 		f = photos.NewFolder(e.Directory)
 		ps.folders[e.Directory] = f
 	}
-	return f, nil
+	return f
 }
 
 // newMux builds the HTTP routes for a loaded config. Frames that share a
@@ -152,7 +164,7 @@ func (ps *photoSources) source(e config.PhotoSource) (photos.Source, error) {
 func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 	frames := map[string]*screens.Frame{}
 	tokens := map[string]string{}
-	var psrc photoSources
+	psrc := photoSources{client: client}
 	sources := map[string]*calendar.Source{}
 
 	names := make([]string, 0, len(cfg.Frames))
@@ -168,11 +180,7 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 		}
 		var srcs []photos.Source
 		for i, ps := range fc.Photos {
-			src, err := psrc.source(ps)
-			if err != nil {
-				return nil, fmt.Errorf("frames.%s.photos[%d]: %w", name, i, err)
-			}
-			srcs = append(srcs, src)
+			srcs = append(srcs, psrc.source(ps, fmt.Sprintf("frames.%s.photos[%d]", name, i)))
 		}
 		var src *calendar.Source
 		if len(fc.Calendars) > 0 {
