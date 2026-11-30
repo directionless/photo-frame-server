@@ -38,6 +38,7 @@ type fakeApple struct {
 	gate   chan struct{}  // when set, real's webstream waits for it
 	assets string         // real's webasseturls body; "{{HOST}}" is real's host
 	photo  []byte         // the download
+	hangUp bool           // the download's connection is dropped
 }
 
 func newFakeApple(t *testing.T) *fakeApple {
@@ -132,8 +133,17 @@ func (f *fakeApple) serveReal(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/S/") {
 		f.mu.Lock()
 		f.hits["real download"]++
-		photo := f.photo
+		photo, hangUp := f.photo, f.hangUp
 		f.mu.Unlock()
+		if hangUp {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				f.t.Errorf("hijack: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
 		if r.Method != http.MethodGet {
 			f.t.Errorf("download %s, want GET", r.Method)
 		}
@@ -538,5 +548,24 @@ func TestICloudNetworkErrorRedacted(t *testing.T) {
 	}
 	if !strings.Contains(at.logs.String(), "<token>") {
 		t.Errorf("logs don't show the redacted URL:\n%s", at.logs.String())
+	}
+}
+
+// TestICloudDownloadErrorHidesLink checks a failed download's error doesn't
+// quote the signed download link.
+func TestICloudDownloadErrorHidesLink(t *testing.T) {
+	at := newAlbumTest(t)
+	ps, err := at.album.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at.apple.set(func(f *fakeApple) { f.hangUp = true })
+	_, err = at.album.Open(context.Background(), ps[0])
+	at.noTokenErr(err)
+	if err == nil {
+		t.Fatal("Open succeeded with the connection dropped")
+	}
+	if msg := err.Error(); strings.Contains(msg, "/S/") || strings.Contains(msg, "o=AbCdEf") {
+		t.Errorf("error quotes the download link: %s", msg)
 	}
 }

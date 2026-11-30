@@ -290,7 +290,13 @@ func (a *ICloudAlbum) download(ctx context.Context, u string) ([]byte, error) {
 	req.Header.Set("User-Agent", userAgent())
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return nil, a.redact(err)
+		// net/http's error quotes the link, a working signed URL to a photo
+		// in a private album: keep only what went wrong.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return nil, fmt.Errorf("download: %w", a.redact(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
