@@ -23,9 +23,9 @@ func want() Want {
 func at(h, m, s int) time.Time { return time.Date(2026, 11, 29, h, m, s, 0, ny) }
 
 // settled returns s as Step would leave it after pushing its desired config.
-func settled(s State, w Want) State {
+func settled(s State, w Want, now time.Time) State {
 	s.Valid = true
-	s.ConfigHash = hashPush(Desired(s, w))
+	s.ConfigHash = hashPush(Desired(s, w, now))
 	return s
 }
 
@@ -57,6 +57,9 @@ func TestFirstContact(t *testing.T) {
 	if d.State.Pos != 0 {
 		t.Errorf("pos = %d", d.State.Pos)
 	}
+	if !d.State.TicksThrough.Equal(at(9, 0, 0)) {
+		t.Errorf("ticks through = %v, want 09:00", d.State.TicksThrough)
+	}
 	other := Step(State{}, Timer, at(9, 0, 4), want())
 	if other.State.Seed == d.State.Seed {
 		t.Error("different times gave the same seed")
@@ -65,7 +68,7 @@ func TestFirstContact(t *testing.T) {
 
 func TestButtonCycle(t *testing.T) {
 	w := want()
-	s := settled(State{Mode: Photo, Seed: 1}, w)
+	s := settled(State{Mode: Photo, Seed: 1}, w, at(14, 32, 0))
 
 	d := Step(s, Button, at(14, 32, 10), w)
 	if d.State.Mode != Today || !d.State.TimeoutAt.Equal(at(14, 38, 0)) {
@@ -88,7 +91,7 @@ func TestButtonCycle(t *testing.T) {
 
 func TestTimeoutReturns(t *testing.T) {
 	w := want()
-	s := settled(State{Mode: Today, TimeoutAt: at(14, 38, 0)}, w)
+	s := settled(State{Mode: Today, TimeoutAt: at(14, 38, 0)}, w, at(14, 33, 0))
 	d := Step(s, Timer, at(14, 38, 4), w)
 	if d.State.Mode != Photo {
 		t.Fatalf("mode = %v", d.State.Mode)
@@ -98,7 +101,7 @@ func TestTimeoutReturns(t *testing.T) {
 
 func TestTimeoutAllowsEarlyWake(t *testing.T) {
 	w := want()
-	s := settled(State{Mode: Week, TimeoutAt: at(14, 38, 0)}, w)
+	s := settled(State{Mode: Week, TimeoutAt: at(14, 38, 0)}, w, at(14, 33, 0))
 	// The firmware may wake up to 5 s early.
 	if d := Step(s, Timer, at(14, 37, 56), w); d.State.Mode != Photo {
 		t.Errorf("mode = %v, want photo", d.State.Mode)
@@ -107,7 +110,7 @@ func TestTimeoutAllowsEarlyWake(t *testing.T) {
 
 func TestHourlySlotDuringCalendar(t *testing.T) {
 	w := want()
-	s := settled(State{Mode: Today, TimeoutAt: at(15, 3, 0)}, w)
+	s := settled(State{Mode: Today, TimeoutAt: at(15, 3, 0)}, w, at(14, 58, 0))
 	d := Step(s, Timer, at(15, 0, 20), w)
 	if d.State.Mode != Today {
 		t.Errorf("mode = %v, want today", d.State.Mode)
@@ -119,7 +122,7 @@ func TestHourlySlotDuringCalendar(t *testing.T) {
 
 func TestTimerInPhotoNoPush(t *testing.T) {
 	w := want()
-	s := settled(State{Mode: Photo, Seed: 5, Pos: 3}, w)
+	s := settled(State{Mode: Photo, Seed: 5, Pos: 3, TicksThrough: at(15, 0, 0)}, w, at(15, 0, 0))
 	d := Step(s, Timer, at(16, 0, 2), w)
 	if d.State.Mode != Photo || d.State.Pos != 4 || d.State.Seed != 5 {
 		t.Errorf("state = %+v", d.State)
@@ -131,7 +134,7 @@ func TestTimerInPhotoNoPush(t *testing.T) {
 
 func TestCalendarKeepsPhoto(t *testing.T) {
 	w := want()
-	s := settled(State{Mode: Photo, Seed: 9, Pos: 7}, w)
+	s := settled(State{Mode: Photo, Seed: 9, Pos: 7}, w, at(10, 0, 0))
 	d := Step(s, Button, at(10, 0, 0), w)
 	d = Step(d.State, Button, at(10, 0, 30), w)
 	d = Step(d.State, Button, at(10, 1, 0), w)
@@ -147,13 +150,72 @@ func TestCalendarKeepsPhoto(t *testing.T) {
 
 func TestConfigChangePushes(t *testing.T) {
 	daily := Want{Timezone: nyPOSIX, PhotoSchedule: []string{"0 7 *"}, Loc: ny}
-	s := settled(State{Mode: Photo, Seed: 1}, daily)
+	s := settled(State{Mode: Photo, Seed: 1}, daily, at(8, 0, 0))
 	pushes(t, Step(s, Timer, at(8, 0, 0), want()), "0 * *")
 
 	utc := Want{Timezone: "UTC0", PhotoSchedule: []string{"0 * *"}, Loc: ny}
-	s = settled(State{Mode: Photo, Seed: 1}, utc)
+	s = settled(State{Mode: Photo, Seed: 1}, utc, at(8, 0, 0))
 	d := Step(s, Timer, at(8, 0, 0), want())
 	if d.Push == nil || d.Push.Timezone != nyPOSIX {
 		t.Errorf("push = %+v, want timezone %q", d.Push, nyPOSIX)
+	}
+}
+
+func TestTickDuringCalendarPending(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Today, TimeoutAt: at(15, 3, 0), TicksThrough: at(14, 0, 0), Pos: 7}, w, at(14, 58, 0))
+	d := Step(s, Timer, at(15, 0, 20), w)
+	if d.State.Mode != Today || !d.State.Pending || d.State.Pos != 7 {
+		t.Fatalf("after tick: %+v", d.State)
+	}
+	if d.Push != nil {
+		t.Errorf("push = %+v, want none", *d.Push)
+	}
+	d = Step(d.State, Timer, at(15, 3, 0), w)
+	if d.State.Mode != Photo || d.State.Pos != 8 || d.State.Pending {
+		t.Errorf("after timeout: %+v", d.State)
+	}
+}
+
+func TestTwoTicksOneAdvance(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Week, TimeoutAt: at(16, 3, 0), TicksThrough: at(14, 0, 0), Pos: 7}, w, at(14, 58, 0))
+	d := Step(s, Timer, at(15, 0, 20), w)
+	d = Step(d.State, Timer, at(16, 0, 20), w)
+	if !d.State.Pending || d.State.Pos != 7 {
+		t.Fatalf("after ticks: %+v", d.State)
+	}
+	d = Step(d.State, Button, at(16, 1, 0), w)
+	if d.State.Mode != Photo || d.State.Pos != 8 || d.State.Pending {
+		t.Errorf("after press: %+v", d.State)
+	}
+}
+
+func TestEarlyTickCountedOnce(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Photo, TicksThrough: at(14, 0, 0), Pos: 1}, w, at(14, 0, 0))
+	d := Step(s, Timer, at(14, 59, 31), w)
+	if d.State.Pos != 2 {
+		t.Fatalf("early wake: pos = %d, want 2", d.State.Pos)
+	}
+	d = Step(d.State, Timer, at(15, 0, 10), w)
+	if d.State.Pos != 2 {
+		t.Errorf("on-time wake after early one: pos = %d, want 2", d.State.Pos)
+	}
+}
+
+func TestNoTicksNoAdvance(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Photo, TicksThrough: at(15, 0, 0), Pos: 4}, w, at(15, 0, 0))
+	if d := Step(s, Timer, at(15, 20, 0), w); d.State.Pos != 4 {
+		t.Errorf("pos = %d, want 4", d.State.Pos)
+	}
+}
+
+func TestOfflineManyTicks(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Photo, TicksThrough: at(9, 0, 0), Pos: 4}, w, at(9, 0, 0))
+	if d := Step(s, Timer, at(15, 0, 0), w); d.State.Pos != 5 {
+		t.Errorf("pos = %d, want 5", d.State.Pos)
 	}
 }

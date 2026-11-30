@@ -63,7 +63,7 @@ func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Respons
 		ETag:   mode.EncodeETag(st),
 		Screen: st.Mode,
 	}
-	desired := mode.Desired(st, f.Want)
+	desired := mode.Desired(st, f.Want, r.Now)
 	if sched, err := cron.Parse(desired.RotateCron); err == nil {
 		resp.NextWake = sched.Next(r.Now.In(f.Loc))
 	}

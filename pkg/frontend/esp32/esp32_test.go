@@ -172,12 +172,18 @@ func Test304(t *testing.T) {
 	ctx := context.Background()
 	p := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 0, 2)})
 	cal := s.Serve(ctx, f, Request{Header: trigger("rotate_button"), Now: at(14, 58, 10), IfNoneMatch: p.ETag})
-	// Hourly slot at 15:00, before the 15:04 timeout: nothing changed.
-	slot := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 20), IfNoneMatch: cal.ETag})
+	// Hourly photo time at 15:00, before the 15:04 timeout: the calendar
+	// stays, but the tick is recorded as a pending advance, so the ETag moves.
+	tick := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 20), IfNoneMatch: cal.ETag})
+	if tick.Status != 200 || tick.Screen != mode.Today || tick.ETag == cal.ETag {
+		t.Errorf("tick on calendar: status %d, screen %v, etag changed %v", tick.Status, tick.Screen, tick.ETag != cal.ETag)
+	}
+	// A repeat wake with nothing new to count: nothing changed.
+	slot := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 25), IfNoneMatch: tick.ETag})
 	if slot.Status != http.StatusNotModified || len(slot.Output.Body) != 0 || slot.ConfigPayload != "" {
 		t.Errorf("unchanged calendar: status %d, %d bytes, payload %q", slot.Status, len(slot.Output.Body), slot.ConfigPayload)
 	}
-	if slot.ETag != cal.ETag {
+	if slot.ETag != tick.ETag {
 		t.Error("304 changed the ETag")
 	}
 	again := s.Serve(ctx, f, Request{Header: trigger("rotate_button"), Now: at(15, 1, 0), IfNoneMatch: cal.ETag})

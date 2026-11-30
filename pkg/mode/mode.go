@@ -98,11 +98,11 @@ type Push struct {
 }
 
 // Desired is the config the frame should run in state s: the photo schedule,
-// plus a rule for the timeout minute while the calendar is up.
-func Desired(s State, w Want) Push {
+// plus an exact rule for the server-chosen next wake, if there is one.
+func Desired(s State, w Want, now time.Time) Push {
 	rules := append([]string(nil), w.PhotoSchedule...)
-	if s.Mode != Photo && !s.TimeoutAt.IsZero() {
-		rules = append(rules, cron.ExactRule(s.TimeoutAt.In(w.Loc)))
+	if t := nextWake(s, w, now); !t.IsZero() {
+		rules = append(rules, cron.ExactRule(t.In(w.Loc)))
 	}
 	return Push{AutoRotate: true, Timezone: w.Timezone, RotateCron: rules}
 }
@@ -113,47 +113,117 @@ type Decision struct {
 	Push  *Push // non-nil ⇒ send it
 }
 
-// Step decides the next state.
+// Step decides the next state, in three stages: classify works out which
+// triggers are true at this fetch, transition applies them, and Desired
+// schedules the next wake.
 //
-//   - No prior state: photo mode, a fresh shuffle seed, position 0.
+//   - No prior state: photo mode, a fresh shuffle seed, position 0, and
+//     photo ticks counted through now.
 //   - Button: photo → today → week → photo. Entering today/week sets the
 //     timeout to 5 minutes from now, rounded up to the minute; entering photo
 //     clears it.
 //   - Timer in today/week at or after the timeout (allowing 30 s early): back
 //     to photo. Otherwise stay.
-//   - Timer in photo: the next photo (Pos+1).
-//   - Returning to photo keeps Pos, so the photo from before the calendar
-//     comes back. Button presses never change Pos.
+//   - Photo tick: on a timer wake, a photo_schedule time in
+//     (TicksThrough, now + 30 s]; TicksThrough then moves to that bound,
+//     floored to the minute. Button wakes leave it alone. With no
+//     TicksThrough yet, it is set without a tick. Several photo times passed
+//     still make one tick.
+//   - A tick in photo advances to the next photo (Pos+1). A tick on a
+//     calendar screen sets Pending instead, and returning to photo applies
+//     it, once, however many ticks there were.
+//   - Otherwise returning to photo keeps Pos, so the photo from before the
+//     calendar comes back. Button presses never change Pos.
 //   - The desired config is pushed when there was no prior state or it
 //     differs from what was last pushed.
 func Step(prev State, wk Wake, now time.Time, w Want) Decision {
-	s := prev
-	if !prev.Valid {
-		s = State{Mode: Photo, Seed: seedFrom(now), Valid: true}
-	} else {
-		switch {
-		case wk == Button:
-			s.Mode = (s.Mode + 1) % numModes
-			if s.Mode == Photo {
-				s.TimeoutAt = time.Time{}
-			} else {
-				s.TimeoutAt = ceilMinute(now.Add(Timeout))
-			}
-		case s.Mode != Photo:
-			if !now.Before(s.TimeoutAt.Add(-earlyWake)) {
-				s.Mode, s.TimeoutAt = Photo, time.Time{}
-			}
-		default:
-			s.Pos++
-		}
-	}
-	d := Desired(s, w)
+	s := transition(prev, classify(prev, wk, now, w), now, w)
+	d := Desired(s, w, now)
 	s.ConfigHash = hashPush(d)
 	dec := Decision{State: s}
 	if !prev.Valid || s.ConfigHash != prev.ConfigHash {
 		dec.Push = &d
 	}
 	return dec
+}
+
+// triggers is what is true at one fetch.
+type triggers struct {
+	first        bool      // no prior state
+	button       bool      // a press
+	timeoutDue   bool      // a timer wake on a calendar screen at or after its timeout
+	photoTick    bool      // a timer wake with a photo time since the last counted one
+	ticksThrough time.Time // TicksThrough after this fetch
+}
+
+// classify works out the triggers for a fetch.
+func classify(prev State, wk Wake, now time.Time, w Want) triggers {
+	eff := now.Add(earlyWake)
+	floor := eff.Truncate(time.Minute)
+	switch {
+	case !prev.Valid:
+		return triggers{first: true, ticksThrough: floor}
+	case wk == Button:
+		return triggers{button: true, ticksThrough: prev.TicksThrough}
+	}
+	t := triggers{
+		timeoutDue:   prev.Mode != Photo && !now.Before(prev.TimeoutAt.Add(-earlyWake)),
+		ticksThrough: floor,
+	}
+	if !prev.TicksThrough.IsZero() {
+		if photo, err := cron.Parse(w.PhotoSchedule); err == nil {
+			t.photoTick = photo.AnyIn(prev.TicksThrough.In(w.Loc), eff)
+		}
+	}
+	return t
+}
+
+// transition gives the state after a fetch with triggers t.
+func transition(prev State, t triggers, now time.Time, w Want) State {
+	if t.first {
+		return State{Mode: Photo, Seed: seedFrom(now), Valid: true, TicksThrough: t.ticksThrough}
+	}
+	s := prev
+	s.TicksThrough = t.ticksThrough
+	if t.photoTick {
+		if s.Mode == Photo {
+			s.Pos++
+		} else {
+			s.Pending = true
+		}
+	}
+	switch {
+	case t.button:
+		s.Mode = (s.Mode + 1) % numModes
+		if s.Mode == Photo {
+			s = toPhoto(s)
+		} else {
+			s.TimeoutAt = ceilMinute(now.Add(Timeout))
+		}
+	case t.timeoutDue:
+		s = toPhoto(s)
+	}
+	return s
+}
+
+// toPhoto puts s on the photo screen, applying a pending advance.
+func toPhoto(s State) State {
+	s.Mode, s.TimeoutAt = Photo, time.Time{}
+	if s.Pending {
+		s.Pos++
+		s.Pending = false
+	}
+	return s
+}
+
+// nextWake is when the frame should next wake for the server's sake, beyond
+// its photo schedule; zero means no such wake. On a calendar screen that is
+// its timeout.
+func nextWake(s State, w Want, now time.Time) time.Time {
+	if s.Mode != Photo && !s.TimeoutAt.IsZero() {
+		return s.TimeoutAt
+	}
+	return time.Time{}
 }
 
 func ceilMinute(t time.Time) time.Time {
