@@ -1,0 +1,91 @@
+// Package emulator serves a browser page that behaves like a frame: it runs
+// the same mode machine as the esp32-photoframe frontend, with a button and a
+// simulated clock. LAN use only; no login.
+package emulator
+
+import (
+	_ "embed"
+	"html/template"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/directionless/photo-frame-server/pkg/frontend/esp32"
+	"github.com/directionless/photo-frame-server/pkg/mode"
+	"github.com/directionless/photo-frame-server/pkg/screens"
+)
+
+//go:embed page.html
+var pageHTML string
+
+var page = template.Must(template.New("page").Parse(pageHTML))
+
+// Handler serves GET /emulator/{name} (the page) and
+// GET /emulator/{name}/wake (one simulated fetch).
+//
+// The wake endpoint takes reason=button|timer, now=<unix seconds>,
+// orientation=landscape|portrait and etag=<the last ETag>. It always answers
+// 200 so the page can read its headers; a frame-level 304 is reported in
+// X-Emulator-Status with an empty body.
+func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /emulator/{name}", func(w http.ResponseWriter, r *http.Request) {
+		f, ok := frames[r.PathValue("name")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		page.Execute(w, struct {
+			Name string
+			W, H int
+		}{f.Name, f.Device.Size.X, f.Device.Size.Y})
+	})
+	mux.HandleFunc("GET /emulator/{name}/wake", func(w http.ResponseWriter, r *http.Request) {
+		f, ok := frames[r.PathValue("name")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		var wake mode.Wake
+		switch q.Get("reason") {
+		case "button":
+			wake = mode.Button
+		case "timer":
+			wake = mode.Timer
+		default:
+			http.Error(w, "reason must be button or timer", http.StatusBadRequest)
+			return
+		}
+		sec, err := strconv.ParseInt(q.Get("now"), 10, 64)
+		if err != nil {
+			http.Error(w, "now must be Unix seconds", http.StatusBadRequest)
+			return
+		}
+		resp := s.Serve(r.Context(), f, esp32.Request{
+			Wake:        &wake,
+			Header:      http.Header{},
+			Now:         time.Unix(sec, 0).In(f.Loc),
+			IfNoneMatch: q.Get("etag"),
+			Portrait:    q.Get("orientation") == "portrait",
+		})
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("ETag", resp.ETag)
+		h.Set("X-Emulator-Screen", resp.Screen.String())
+		h.Set("X-Emulator-Status", strconv.Itoa(resp.Status))
+		if !resp.NextWake.IsZero() {
+			h.Set("X-Emulator-Next-Wake", strconv.FormatInt(resp.NextWake.Unix(), 10))
+		}
+		if resp.ConfigPayload != "" {
+			h.Set("X-Config-Payload", resp.ConfigPayload)
+		}
+		if resp.Status == http.StatusOK {
+			h.Set("Content-Type", resp.Output.ContentType)
+			w.Write(resp.Output.Body)
+		}
+	})
+	return mux
+}

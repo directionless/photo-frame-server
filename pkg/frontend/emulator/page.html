@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Name}} — frame emulator</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 24px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .bezel { background: #222; padding: 18px; border-radius: 10px; box-shadow: 0 2px 10px #0004; }
+  #screen { position: relative; overflow: hidden; background: #fff; }
+  #screen img { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
+  #screen.portrait-bmp img { transform-origin: top left; transform: translateY(var(--h)) rotate(-90deg); }
+  .panel { min-width: 260px; max-width: 420px; }
+  button { font: inherit; padding: 8px 14px; margin: 0 6px 8px 0; border-radius: 6px; cursor: pointer; }
+  button.primary { background: #0a7d32; color: #fff; border: 0; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; }
+  dt { color: GrayText; }
+  dd { margin: 0; font-family: ui-monospace, monospace; word-break: break-all; }
+  #busy { visibility: hidden; color: GrayText; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="bezel"><div id="screen" data-w="{{.W}}" data-h="{{.H}}"><img id="img" alt=""></div></div>
+<div class="panel">
+  <h2>{{.Name}}</h2>
+  <p>
+    <button class="primary" id="press">Button</button>
+    <button id="wake">Next scheduled wake</button>
+    <button id="skip">+5 min</button>
+  </p>
+  <p><label><input type="checkbox" id="portrait"> Portrait</label> <span id="busy">updating…</span></p>
+  <dl>
+    <dt>Clock</dt><dd id="clock"></dd>
+    <dt>Screen</dt><dd id="mode"></dd>
+    <dt>Last fetch</dt><dd id="status"></dd>
+    <dt>Next wake</dt><dd id="next"></dd>
+    <dt>Pushed config</dt><dd id="pushed">none yet</dd>
+    <dt>ETag</dt><dd id="etag"></dd>
+  </dl>
+</div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const screen = $("screen"), img = $("img");
+  const W = +screen.dataset.w, H = +screen.dataset.h;
+  const base = location.pathname.replace(/\/$/, "") + "/wake";
+  let now = Math.floor(Date.now() / 1000), etag = "", nextWake = 0, lastURL = "";
+
+  const fmt = (t) => new Date(t * 1000).toLocaleString();
+  function layout(contentType) {
+    const portrait = $("portrait").checked;
+    screen.style.width = (portrait ? H : W) + "px";
+    screen.style.height = (portrait ? W : H) + "px";
+    const rotated = portrait && contentType === "image/bmp"; // BMPs arrive in panel orientation
+    screen.classList.toggle("portrait-bmp", rotated);
+    screen.style.setProperty("--h", W + "px");
+  }
+  function show() {
+    $("clock").textContent = fmt(now);
+    $("next").textContent = nextWake ? fmt(nextWake) : "";
+    $("etag").textContent = etag;
+  }
+  async function wake(reason) {
+    const q = new URLSearchParams({ reason, now, orientation: $("portrait").checked ? "portrait" : "landscape" });
+    if (etag) q.set("etag", etag);
+    $("busy").style.visibility = "visible";
+    try {
+      const r = await fetch(base + "?" + q, { cache: "no-store" });
+      if (!r.ok) { $("status").textContent = r.status + " " + (await r.text()); return; }
+      const status = r.headers.get("X-Emulator-Status");
+      etag = r.headers.get("ETag") || etag;
+      nextWake = +r.headers.get("X-Emulator-Next-Wake") || 0;
+      $("mode").textContent = r.headers.get("X-Emulator-Screen");
+      $("status").textContent = reason + " → " + status + (status === "304" ? " (frame keeps its picture)" : "");
+      const pushed = r.headers.get("X-Config-Payload");
+      if (pushed) $("pushed").textContent = JSON.stringify(JSON.parse(pushed).config);
+      if (status === "200") {
+        const blob = await r.blob();
+        if (lastURL) URL.revokeObjectURL(lastURL);
+        lastURL = URL.createObjectURL(blob);
+        img.src = lastURL;
+        layout(blob.type);
+      }
+    } finally {
+      $("busy").style.visibility = "hidden";
+      show();
+    }
+  }
+  $("press").onclick = () => wake("button");
+  $("wake").onclick = () => { if (nextWake) now = nextWake + 3; wake("timer"); };
+  $("skip").onclick = () => { now += 300; show(); };
+  $("portrait").onchange = () => wake("timer");
+  layout("image/jpeg");
+  wake("timer");
+})();
+</script>
+</body>
+</html>

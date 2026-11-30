@@ -1,0 +1,116 @@
+package emulator
+
+import (
+	"bytes"
+	"image"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/directionless/photo-frame-server/pkg/device"
+	"github.com/directionless/photo-frame-server/pkg/frontend/esp32"
+	"github.com/directionless/photo-frame-server/pkg/mode"
+	"github.com/directionless/photo-frame-server/pkg/photos"
+	"github.com/directionless/photo-frame-server/pkg/screens"
+)
+
+func handler(t *testing.T) http.Handler {
+	t.Helper()
+	ny, _ := time.LoadLocation("America/New_York")
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 30, 20)), nil)
+	os.WriteFile(filepath.Join(dir, "a.jpg"), buf.Bytes(), 0o644)
+	d, _ := device.Lookup("reterminal-e1002")
+	f := &screens.Frame{
+		Name:   "living-room",
+		Device: d,
+		Want:   mode.Want{Timezone: "EST5EDT,M3.2.0,M11.1.0", PhotoSchedule: []string{"0 * *"}, Loc: ny},
+		Photos: photos.NewFolder(dir),
+		Loc:    ny,
+	}
+	return Handler(&esp32.Server{}, map[string]*screens.Frame{"living-room": f})
+}
+
+func get(h http.Handler, target string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	return rec
+}
+
+func wakeURL(reason string, now time.Time, etag, orientation string) string {
+	q := url.Values{}
+	q.Set("reason", reason)
+	q.Set("now", strconv.FormatInt(now.Unix(), 10))
+	q.Set("orientation", orientation)
+	if etag != "" {
+		q.Set("etag", etag)
+	}
+	return "/emulator/living-room/wake?" + q.Encode()
+}
+
+func TestPage(t *testing.T) {
+	rec := get(handler(t), "/emulator/living-room")
+	if rec.Code != 200 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="screen"`) {
+		t.Error("page has no screen element")
+	}
+	if strings.Contains(body, "http://") || strings.Contains(body, "https://") {
+		t.Error("page has absolute URLs")
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("Content-Type %q", ct)
+	}
+}
+
+func TestWakeCycle(t *testing.T) {
+	h := handler(t)
+	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
+	first := get(h, wakeURL("timer", now, "", "landscape"))
+	if first.Code != 200 || first.Header().Get("X-Emulator-Screen") != "photo" {
+		t.Fatalf("first: %d %q", first.Code, first.Header().Get("X-Emulator-Screen"))
+	}
+	if first.Header().Get("X-Config-Payload") == "" || first.Header().Get("ETag") == "" {
+		t.Error("first wake lacks payload or ETag")
+	}
+	second := get(h, wakeURL("button", now.Add(time.Minute), first.Header().Get("ETag"), "landscape"))
+	if got := second.Header().Get("X-Emulator-Screen"); got != "today" {
+		t.Errorf("after button: %q", got)
+	}
+	if ct := second.Header().Get("Content-Type"); ct != "image/bmp" {
+		t.Errorf("calendar Content-Type %q", ct)
+	}
+	next, err := strconv.ParseInt(second.Header().Get("X-Emulator-Next-Wake"), 10, 64)
+	if err != nil || next <= now.Unix() {
+		t.Errorf("next wake %q", second.Header().Get("X-Emulator-Next-Wake"))
+	}
+	if second.Header().Get("X-Emulator-Status") != "200" {
+		t.Errorf("status header %q", second.Header().Get("X-Emulator-Status"))
+	}
+}
+
+func TestErrors(t *testing.T) {
+	h := handler(t)
+	if rec := get(h, "/emulator/attic"); rec.Code != 404 {
+		t.Errorf("unknown frame page: %d", rec.Code)
+	}
+	if rec := get(h, "/emulator/attic/wake?reason=timer&now=1"); rec.Code != 404 {
+		t.Errorf("unknown frame wake: %d", rec.Code)
+	}
+	if rec := get(h, "/emulator/living-room/wake?reason=sneeze&now=1"); rec.Code != 400 {
+		t.Errorf("bad reason: %d", rec.Code)
+	}
+	if rec := get(h, "/emulator/living-room/wake?reason=timer&now=soon"); rec.Code != 400 {
+		t.Errorf("bad now: %d", rec.Code)
+	}
+}
