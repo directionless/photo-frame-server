@@ -212,7 +212,7 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 		frames[name] = &screens.Frame{
 			Name:     name,
 			Device:   dev,
-			Want:     mode.Want{Timezone: fc.POSIXTimezone(), PhotoSchedule: fc.PhotoSchedule, Loc: fc.Location()},
+			Want:     mode.Want{Timezone: fc.POSIXTimezone(), PhotoSchedule: fc.PhotoSchedule, Slots: fc.Slots(), Loc: fc.Location()},
 			Photos:   photos.NewPool(srcs...),
 			Calendar: src,
 			Loc:      fc.Location(),

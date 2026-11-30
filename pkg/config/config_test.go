@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/directionless/photo-frame-server/pkg/mode"
 )
 
 func TestLoadExample(t *testing.T) {
@@ -28,6 +30,13 @@ func TestLoadExample(t *testing.T) {
 	}
 	if got := f.Location().String(); got != "America/New_York" {
 		t.Errorf("Location = %q", got)
+	}
+	want := []mode.Slot{{Days: 0b0111110, From: 390, To: 510, View: mode.Today}}
+	if got := f.Slots(); !slices.Equal(got, want) {
+		t.Errorf("Slots = %+v, want %+v", got, want)
+	}
+	if got := c.Frames["office"].Slots(); len(got) != 0 {
+		t.Errorf("office Slots = %+v, want none", got)
 	}
 }
 
@@ -87,14 +96,29 @@ func TestLoadErrors(t *testing.T) {
 		{"no rules", `photo_schedule: ["0 * *"]`, "", "photo_schedule"},
 		{"no token", "token: t", "", "token"},
 		{"frame name", "  den:", "  Living Room:", "Living Room"},
+		{"bad days", "", sched(`"8"`, "06:30", "08:30", "today"), "calendar_schedule[0]"},
+		{"bad from", "", sched(`"1-5"`, "6:30", "08:30", "today"), "from"},
+		{"24:00", "", sched(`"1-5"`, "06:30", "24:00", "today"), "23:59"},
+		{"from after to", "", sched(`"1-5"`, "09:00", "08:30", "today"), "calendar_schedule[0]"},
+		{"from equals to", "", sched(`"1-5"`, "08:30", "08:30", "today"), "calendar_schedule[0]"},
+		{"bad view", "", sched(`"1-5"`, "06:30", "08:30", "month"), "view"},
+		{"overlap", "", sched(`"1-5"`, "06:30", "08:30", "today") + slot(`"3"`, "08:00", "09:00", "week"), "calendar_schedule[0]"},
+		{"overlap names second", "", sched(`"1-5"`, "06:30", "08:30", "today") + slot(`"3"`, "08:00", "09:00", "week"), "calendar_schedule[1]"},
+		{"sunday 0 and 7", "", sched(`"0"`, "08:00", "09:00", "week") + slot(`"7"`, "08:30", "09:30", "week"), "overlap"},
 		{"unknown field", "- directory: /p", "- directory: /p\n        colour: blue", "colour"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if !strings.Contains(good, c.old) {
-				t.Fatalf("fixture lacks %q", c.old)
+			body := good
+			if c.old == "" { // append c.new to the fixture
+				body += c.new
+			} else {
+				if !strings.Contains(good, c.old) {
+					t.Fatalf("fixture lacks %q", c.old)
+				}
+				body = strings.Replace(good, c.old, c.new, 1)
 			}
-			_, err := Load(write(t, strings.Replace(good, c.old, c.new, 1)))
+			_, err := Load(write(t, body))
 			if err == nil {
 				t.Fatal("Load ok, want error")
 			}
@@ -144,5 +168,41 @@ func TestLoadChyron(t *testing.T) {
 	}
 	if !c.Frames["den"].Chyron {
 		t.Error("chyron: true did not parse")
+	}
+}
+
+func slot(days, from, to, view string) string {
+	return "      - days: " + days + "\n        from: \"" + from + "\"\n        to: \"" + to + "\"\n        view: " + view + "\n"
+}
+
+// sched is a calendar_schedule block with one slot, to append to good.
+func sched(days, from, to, view string) string {
+	return "    calendar_schedule:\n" + slot(days, from, to, view)
+}
+
+func TestLoadCalendarSchedule(t *testing.T) {
+	body := good + "    calendar_schedule:\n" +
+		slot(`"1-5"`, "06:30", "08:30", "today") +
+		slot(`"1-5"`, "08:30", "09:00", "week")
+	c, err := Load(write(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []mode.Slot{
+		{Days: 0b0111110, From: 390, To: 510, View: mode.Today},
+		{Days: 0b0111110, From: 510, To: 540, View: mode.Week},
+	}
+	if got := c.Frames["den"].Slots(); !slices.Equal(got, want) {
+		t.Errorf("Slots = %+v, want %+v", got, want)
+	}
+}
+
+func TestLoadNoCalendarSchedule(t *testing.T) {
+	c, err := Load(write(t, good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Frames["den"].Slots(); len(got) != 0 {
+		t.Errorf("Slots = %+v, want none", got)
 	}
 }

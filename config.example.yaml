@@ -47,6 +47,12 @@ frames:
     # Google Calendar "secret address in iCal format" URLs.
     calendars:
       - "https://calendar.google.com/calendar/ical/replace-me/private-replace-me/basic.ics"
+    # Optional. When the frame shows the calendar without a button press.
+    calendar_schedule:
+      - days: "1-5"     # day of week, the photo_schedule syntax: 0 and 7 are Sunday
+        from: "06:30"   # local time in the frame's timezone, HH:MM
+        to: "08:30"     # exclusive; must be later than from on the same day
+        view: today     # today | week
 
   office:
     type: esp32-photoframe

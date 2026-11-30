@@ -16,13 +16,14 @@ import (
 
 	"github.com/directionless/photo-frame-server/pkg/cron"
 	"github.com/directionless/photo-frame-server/pkg/device"
+	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/tz"
 )
 
 // FrameType values.
 const TypeESP32PhotoFrame = "esp32-photoframe"
 
-// MaxPhotoRules leaves one rotate_cron slot for the calendar timeout rule.
+// MaxPhotoRules leaves one rotate_cron rule for the server-chosen next wake.
 const MaxPhotoRules = cron.MaxRules - 1
 
 var frameName = regexp.MustCompile(`^[a-z0-9-]+$`)
@@ -80,6 +81,57 @@ func (p *PhotoSource) validate() error {
 	return nil
 }
 
+// CalendarSlot is one calendar_schedule entry: a time window on some days of
+// the week when the frame shows the calendar without a button press.
+type CalendarSlot struct {
+	Days string `yaml:"days"` // cron day-of-week field; 0 and 7 are Sunday
+	From string `yaml:"from"` // HH:MM local time
+	To   string `yaml:"to"`   // HH:MM local time, exclusive
+	View string `yaml:"view"` // today or week
+}
+
+var hhmm = regexp.MustCompile(`^\d\d:\d\d$`)
+
+// minutes parses HH:MM, 00:00 to 23:59, as minutes after midnight.
+func minutes(s string) (int, error) {
+	var h, m int
+	if hhmm.MatchString(s) {
+		h, m = int(s[0]-'0')*10+int(s[1]-'0'), int(s[3]-'0')*10+int(s[4]-'0')
+	}
+	if !hhmm.MatchString(s) || h > 23 || m > 59 {
+		return 0, fmt.Errorf("%q must be HH:MM between 00:00 and 23:59", s)
+	}
+	return h*60 + m, nil
+}
+
+func (c CalendarSlot) parse() (mode.Slot, error) {
+	days, err := cron.ParseDays(c.Days)
+	if err != nil {
+		return mode.Slot{}, fmt.Errorf("days: %w", err)
+	}
+	from, err := minutes(c.From)
+	if err != nil {
+		return mode.Slot{}, fmt.Errorf("from %w", err)
+	}
+	to, err := minutes(c.To)
+	if err != nil {
+		return mode.Slot{}, fmt.Errorf("to %w", err)
+	}
+	if from >= to {
+		return mode.Slot{}, fmt.Errorf("from %s must be earlier than to %s", c.From, c.To)
+	}
+	var view mode.Mode
+	switch c.View {
+	case "today":
+		view = mode.Today
+	case "week":
+		view = mode.Week
+	default:
+		return mode.Slot{}, fmt.Errorf("view %q must be today or week", c.View)
+	}
+	return mode.Slot{Days: days, From: from, To: to, View: view}, nil
+}
+
 // Frame is one frame's configuration.
 type Frame struct {
 	Type          string        `yaml:"type"`
@@ -91,9 +143,16 @@ type Frame struct {
 	Calendars     []string      `yaml:"calendars"`
 	Chyron        bool          `yaml:"chyron"` // draw each photo's date and place on it
 
+	// CalendarSchedule is when the frame shows the calendar on its own.
+	CalendarSchedule []CalendarSlot `yaml:"calendar_schedule"`
+
 	loc   *time.Location
 	posix string
+	slots []mode.Slot
 }
+
+// Slots is CalendarSchedule, parsed. Set by Load.
+func (f Frame) Slots() []mode.Slot { return f.slots }
 
 // Location is the frame's time zone. Set by Load.
 func (f Frame) Location() *time.Location { return f.loc }
@@ -182,5 +241,23 @@ func (f *Frame) validate(name string) error {
 			return fmt.Errorf("photos[%d]: %w", i, err)
 		}
 	}
+	return f.validateSlots()
+}
+
+func (f *Frame) validateSlots() error {
+	slots := make([]mode.Slot, len(f.CalendarSchedule))
+	for i, c := range f.CalendarSchedule {
+		sl, err := c.parse()
+		if err != nil {
+			return fmt.Errorf("calendar_schedule[%d]: %w", i, err)
+		}
+		for j, o := range slots[:i] {
+			if sl.Days&o.Days != 0 && sl.From < o.To && o.From < sl.To {
+				return fmt.Errorf("calendar_schedule[%d] and calendar_schedule[%d] overlap", j, i)
+			}
+		}
+		slots[i] = sl
+	}
+	f.slots = slots
 	return nil
 }
