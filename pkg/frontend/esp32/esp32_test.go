@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/calendar"
+	"github.com/directionless/photo-frame-server/pkg/cron"
 	"github.com/directionless/photo-frame-server/pkg/device"
 	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/photos"
@@ -310,5 +311,48 @@ func TestHandlerDebugLogsState(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("log lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestSlotViaServe(t *testing.T) {
+	f, _ := testFrame(t)
+	f.Want.Slots = []mode.Slot{{
+		Days: cron.Days(0b0111110), // Monday to Friday
+		From: 6*60 + 30, To: 8*60 + 30, View: mode.Today,
+	}}
+	s := &Server{}
+	ctx := context.Background()
+	mon := func(h, m, sec int) time.Time { return time.Date(2026, 11, 30, h, m, sec, 0, ny) }
+	serve := func(now time.Time, etag string) Response {
+		t.Helper()
+		return s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: now, IfNoneMatch: etag})
+	}
+
+	photo := serve(mon(6, 0, 2), "")
+	if photo.Status != 200 || photo.Screen != mode.Photo {
+		t.Fatalf("first contact: %d %v", photo.Status, photo.Screen)
+	}
+	pos0 := mode.DecodeETag(photo.ETag).Pos
+
+	start := serve(mon(6, 30, 1), photo.ETag)
+	if start.Status != 200 || start.Screen != mode.Today || start.ConfigPayload == "" {
+		t.Fatalf("slot start: %d %v, payload %q", start.Status, start.Screen, start.ConfigPayload)
+	}
+	// The 07:00 and 08:00 photo times fall inside the slot: they count once,
+	// at the end, and the calendar stays up meanwhile.
+	refresh := serve(mon(6, 45, 1), start.ETag)
+	if refresh.Status != 200 || refresh.Screen != mode.Today || refresh.ConfigPayload == "" {
+		t.Fatalf("refresh: %d %v, payload %q", refresh.Status, refresh.Screen, refresh.ConfigPayload)
+	}
+	next := serve(mon(8, 0, 1), refresh.ETag)
+	if next.Screen != mode.Today {
+		t.Fatalf("at 08:00: %v", next.Screen)
+	}
+	end := serve(mon(8, 30, 1), next.ETag)
+	if end.Status != 200 || end.Screen != mode.Photo {
+		t.Fatalf("slot end: %d %v", end.Status, end.Screen)
+	}
+	if got := mode.DecodeETag(end.ETag).Pos; got != pos0+1 {
+		t.Errorf("Pos after slot = %d, want %d", got, pos0+1)
 	}
 }

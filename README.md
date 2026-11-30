@@ -6,6 +6,8 @@ switches to a calendar when you press the frame's button:
 - **Photos** change on a schedule (hourly, daily, or any cron rules), in a
   shuffled order that shows every photo before repeating.
 - **Button**: photo → today's schedule → the week → back to photos.
+- **Scheduled calendar**: frames can also show the calendar by themselves at
+  set times, without a press (`calendar_schedule`, below).
 - **After 5 minutes** without a press, the frame returns to the photo it was
   showing.
 
@@ -75,7 +77,8 @@ real one out of git. See [config.example.yaml](config.example.yaml).
   frame's timezone; `to` is exclusive and must be later than `from`) and
   `view` (`today` or `week`). Windows on the same day can't overlap, though
   one may start when another ends. Pressing the button during a window
-  returns to the photo and keeps the calendar off until that window ends.
+  dismisses it until it ends: the frame cycles as usual (today → week →
+  photo) and won't return to the scheduled view.
   During a `today` window the server refreshes the calendar every 15 minutes.
 
 Check a config without starting the server:
