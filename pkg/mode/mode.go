@@ -126,9 +126,10 @@ type Decision struct {
 //     to photo. Otherwise stay.
 //   - Photo tick: on a timer wake, a photo_schedule time in
 //     (TicksThrough, now + 30 s]; TicksThrough then moves to that bound,
-//     floored to the minute. Button wakes leave it alone. With no
-//     TicksThrough yet, it is set without a tick. Several photo times passed
-//     still make one tick.
+//     floored to the minute. Several photo times passed still make one tick.
+//     With no TicksThrough yet, it is set without a tick. A wake with nothing
+//     to count leaves it alone (the window held no photo time), so the state,
+//     and the ETag, stay the same. Button wakes leave it alone too.
 //   - A tick in photo advances to the next photo (Pos+1). A tick on a
 //     calendar screen sets Pending instead, and returning to photo applies
 //     it, once, however many ticks there were.
@@ -168,12 +169,12 @@ func classify(prev State, wk Wake, now time.Time, w Want) triggers {
 	}
 	t := triggers{
 		timeoutDue:   prev.Mode != Photo && !now.Before(prev.TimeoutAt.Add(-earlyWake)),
-		ticksThrough: floor,
+		ticksThrough: prev.TicksThrough,
 	}
-	if !prev.TicksThrough.IsZero() {
-		if photo, err := cron.Parse(w.PhotoSchedule); err == nil {
-			t.photoTick = photo.AnyIn(prev.TicksThrough.In(w.Loc), eff)
-		}
+	if prev.TicksThrough.IsZero() {
+		t.ticksThrough = floor
+	} else if photo, err := cron.Parse(w.PhotoSchedule); err == nil && photo.AnyIn(prev.TicksThrough.In(w.Loc), eff) {
+		t.photoTick, t.ticksThrough = true, floor
 	}
 	return t
 }

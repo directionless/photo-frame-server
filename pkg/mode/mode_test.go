@@ -207,8 +207,12 @@ func TestEarlyTickCountedOnce(t *testing.T) {
 func TestNoTicksNoAdvance(t *testing.T) {
 	w := want()
 	s := settled(State{Mode: Photo, TicksThrough: at(15, 0, 0), Pos: 4}, w, at(15, 0, 0))
-	if d := Step(s, Timer, at(15, 20, 0), w); d.State.Pos != 4 {
+	d := Step(s, Timer, at(15, 20, 0), w)
+	if d.State.Pos != 4 {
 		t.Errorf("pos = %d, want 4", d.State.Pos)
+	}
+	if !d.State.TicksThrough.Equal(at(15, 0, 0)) {
+		t.Errorf("ticks through = %v, want 15:00 (unchanged)", d.State.TicksThrough)
 	}
 }
 
