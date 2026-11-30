@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // jpegWithOrientation returns a w×h JPEG carrying an EXIF orientation tag.
@@ -293,5 +294,56 @@ func TestTruncatedJPEG(t *testing.T) {
 	writeFile(t, dir, "bad.jpg", b[:len(b)/2])
 	if _, err := Prepare(filepath.Join(dir, "bad.jpg"), image.Pt(800, 480)); err == nil {
 		t.Error("truncated JPEG prepared without error")
+	}
+}
+
+func TestListSkipsNASJunk(t *testing.T) {
+	dir := t.TempDir()
+	j := jpegWithOrientation(t, 4, 4, 0, nil)
+	for _, n := range []string{"a.jpg", "@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", "#recycle/old.jpg", "#snapshot/x/b.jpg", "sub/@eaDir/c.jpg", "sub/c.jpg"} {
+		writeFile(t, dir, n, j)
+	}
+	got, err := NewFolder(dir).List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a.jpg", "sub/c.jpg"}; !slices.Equal(got, want) {
+		t.Errorf("List = %q, want %q", got, want)
+	}
+}
+
+func TestListUnreadableSubfolder(t *testing.T) {
+	dir := t.TempDir()
+	j := jpegWithOrientation(t, 4, 4, 0, nil)
+	writeFile(t, dir, "a.jpg", j)
+	writeFile(t, dir, "locked/b.jpg", j)
+	locked := filepath.Join(dir, "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(locked, 0o755)
+	got, err := NewFolder(dir).List()
+	if err != nil {
+		t.Fatalf("one unreadable subfolder failed the listing: %v", err)
+	}
+	if want := []string{"a.jpg"}; !slices.Equal(got, want) {
+		t.Errorf("List = %q, want %q", got, want)
+	}
+}
+
+func TestListKeepsLastGoodOnError(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 4, 4, 0, nil))
+	f := NewFolder(dir)
+	if _, err := f.List(); err != nil {
+		t.Fatal(err)
+	}
+	f.listed = time.Time{} // force a re-list
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.List()
+	if err != nil || !slices.Equal(got, []string{"a.jpg"}) {
+		t.Errorf("after the folder vanished: %q, %v; want the last good listing", got, err)
 	}
 }

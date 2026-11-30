@@ -5,6 +5,7 @@ package photos
 import (
 	"hash/fnv"
 	"io/fs"
+	"log/slog"
 	"math/rand/v2"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,10 @@ import (
 const relist = time.Minute
 
 var photoExt = map[string]bool{".jpg": true, ".jpeg": true, ".png": true}
+
+// skipDirs are NAS housekeeping folders: Synology thumbnails, recycle bins
+// and snapshots.
+var skipDirs = map[string]bool{"@eaDir": true, "#recycle": true, "#snapshot": true, "@Recycle": true, ".snapshot": true}
 
 // Folder is a directory of photos, subdirectories included. It is safe for
 // concurrent use.
@@ -40,7 +45,9 @@ func (f *Folder) Root() string { return f.root }
 func (f *Folder) Path(rel string) string { return filepath.Join(f.root, filepath.FromSlash(rel)) }
 
 // List returns the photos' paths relative to the root, with forward slashes,
-// sorted. Hidden files and folders (including macOS "._" files) are skipped.
+// sorted. Hidden files and folders (including macOS "._" files) and NAS
+// housekeeping folders are skipped, as are subfolders that can't be read. If
+// the root itself can't be read, the last good listing is returned.
 func (f *Folder) List() ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -50,10 +57,14 @@ func (f *Folder) List() ([]string, error) {
 	var files []string
 	err := filepath.WalkDir(f.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			if p == f.root {
+				return err
+			}
+			slog.Warn("skipping unreadable path in photo folder", "folder", f.root, "path", p, "err", err)
+			return nil
 		}
 		name := d.Name()
-		if p != f.root && strings.HasPrefix(name, ".") {
+		if p != f.root && (strings.HasPrefix(name, ".") || (d.IsDir() && skipDirs[name])) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -70,6 +81,10 @@ func (f *Folder) List() ([]string, error) {
 		return nil
 	})
 	if err != nil {
+		if len(f.files) > 0 {
+			slog.Warn("photo folder unreadable; using the last listing", "folder", f.root, "err", err)
+			return f.files, nil
+		}
 		return nil, err
 	}
 	slices.Sort(files)
