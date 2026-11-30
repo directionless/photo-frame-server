@@ -47,6 +47,14 @@ const (
 	cityRangeKm   = 50.0
 	areaRangeKm   = 200.0
 	antarcticLat  = -60.0
+
+	// Within cityRangeKm the town is chosen by weighted distance
+	// (distance_km + weightOffsetKm) / population^weightExponent, so a big
+	// city beats a nearer small one. See "Place" in
+	// docs/superpowers/specs/2026-11-30-chyron-design.md.
+	weightOffsetKm = 0.05
+	weightExponent = 0.3
+	minPopulation  = 1000
 )
 
 // Match is the result of a Lookup.
@@ -68,6 +76,7 @@ type city struct {
 	region, country int // indexes, or -1
 	latRad, lonRad  float64
 	cosLat          float64
+	popWeight       float64 // population^weightExponent
 }
 
 type db struct {
@@ -142,7 +151,7 @@ func decode() (*db, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := rows("data/cities.tsv.gz", 5, func(f []string) error {
+	if err := rows("data/cities.tsv.gz", 6, func(f []string) error {
 		r, err := index(f[1], len(d.regions))
 		if err != nil {
 			return err
@@ -159,11 +168,16 @@ func decode() (*db, error) {
 		if err != nil {
 			return err
 		}
+		thousands, err := strconv.Atoi(f[5])
+		if err != nil {
+			return err
+		}
+		pop := math.Max(float64(thousands)*1000, minPopulation)
 		latRad := float64(lat) / 100 * math.Pi / 180
 		d.cities = append(d.cities, city{
 			name: f[0], region: r, country: c,
 			latRad: latRad, lonRad: float64(lon) / 100 * math.Pi / 180,
-			cosLat: math.Cos(latRad),
+			cosLat: math.Cos(latRad), popWeight: math.Pow(pop, weightExponent),
 		})
 		return nil
 	}); err != nil {
@@ -181,7 +195,8 @@ func Lookup(lat, lon float64) Match {
 	// Cities outside this latitude band are farther than the search range.
 	band := areaRangeKm / earthRadiusKm
 
-	best, bestDist := -1, math.Inf(1)
+	best, bestDist := -1, math.Inf(1)  // nearest town
+	pick, pickScore := -1, math.Inf(1) // best weighted town within cityRangeKm
 	for i := range d.cities {
 		c := &d.cities[i]
 		if math.Abs(c.latRad-latRad) > band {
@@ -201,6 +216,11 @@ func Lookup(lat, lon float64) Match {
 		if dist < bestDist {
 			best, bestDist = i, dist
 		}
+		if dist <= cityRangeKm {
+			if score := (dist + weightOffsetKm) / c.popWeight; score < pickScore {
+				pick, pickScore = i, score
+			}
+		}
 	}
 
 	if best < 0 || bestDist > areaRangeKm {
@@ -208,6 +228,9 @@ func Lookup(lat, lon float64) Match {
 			return Match{Kind: Antarctica}
 		}
 		return Match{}
+	}
+	if pick >= 0 {
+		best = pick
 	}
 	c := d.cities[best]
 	m := Match{Kind: Area}

@@ -12,12 +12,24 @@ func TestLookup(t *testing.T) {
 		lat, lon float64
 		want     Match
 	}{
-		// The data also holds neighbourhoods (Bairro Alto, Mid-Cambridge,
-		// Ambleside) that sit closer to a landmark than the city's own
-		// point, so these are the cities' own coordinates from the data.
-		{"Lisbon", 38.73, -9.15, Match{Kind: City, City: "Lisbon", Region: "Lisbon", RegionCode: "14", Country: "Portugal", CountryCode: "PT"}},
-		{"Cambridge MA", 42.38, -71.11, Match{Kind: City, City: "Cambridge", Region: "Massachusetts", RegionCode: "MA", Country: "United States", CountryCode: "US"}},
-		{"West Vancouver", 49.33, -123.16, Match{Kind: City, City: "West Vancouver", Region: "British Columbia", RegionCode: "02", Country: "Canada", CountryCode: "CA"}},
+		// Real-world points; the town is chosen by population-weighted
+		// distance, so a big city wins over a nearer small one.
+		{"Cambridge MA", 42.3736, -71.1097, Match{Kind: City, City: "Cambridge", Region: "Massachusetts", RegionCode: "MA", Country: "United States", CountryCode: "US"}},
+		{"Somerville", 42.3876, -71.0995, Match{Kind: City, City: "Somerville", Country: "United States", CountryCode: "US"}},
+		{"Boston", 42.3550, -71.0656, Match{Kind: City, City: "Boston", Country: "United States", CountryCode: "US"}},
+		// The spec expects "New York City" here, but with the specified
+		// weighting the data's Manhattan row (pop 1.49M, 3.0 km, score
+		// 0.0433) beats the New York City row (pop 8.8M, 5.5 km, score
+		// 0.0454), so this pins the actual result. Flagged to the owner.
+		{"midtown Manhattan", 40.7549, -73.9840, Match{Kind: City, City: "Manhattan", Country: "United States", CountryCode: "US"}},
+		{"Weehawken", 40.7695, -74.0204, Match{Kind: City, City: "Weehawken", Country: "United States", CountryCode: "US"}},
+		{"Hoboken", 40.7440, -74.0324, Match{Kind: City, City: "Hoboken", Country: "United States", CountryCode: "US"}},
+		{"West Vancouver", 49.3164, -123.1400, Match{Kind: City, City: "West Vancouver", Region: "British Columbia", RegionCode: "02", Country: "Canada", CountryCode: "CA"}},
+		{"Chicago", 41.8754, -87.6364, Match{Kind: City, City: "Chicago", Country: "United States", CountryCode: "US"}},
+		{"Evanston", 42.0451, -87.6877, Match{Kind: City, City: "Evanston", Country: "United States", CountryCode: "US"}},
+		// The spec accepts Baixa for central Lisbon.
+		{"Lisbon", 38.7130, -9.1337, Match{Kind: City, City: "Baixa", Country: "Portugal", CountryCode: "PT"}},
+		{"Sintra", 38.7979, -9.3906, Match{Kind: City, City: "Sintra", Country: "Portugal", CountryCode: "PT"}},
 		// Interior Iceland (Sprengisandur): the nearest town in the data is
 		// Akureyri, about 105 km away, so this is the "area" tier.
 		{"interior Iceland", 64.75, -18.5, Match{Kind: Area, Region: "Northeast", RegionCode: "40", Country: "Iceland", CountryCode: "IS"}},
