@@ -278,3 +278,37 @@ func TestPressToPhotoJustBeforeSlot(t *testing.T) {
 		t.Errorf("at slot start: %+v", d.State)
 	}
 }
+
+func TestPressAfterEarlySlotStartDismisses(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Photo, TicksThrough: mon(4, 0, 0)}, w, mon(4, 0, 0))
+	shown := Step(s, Timer, mon(6, 29, 56), w)
+	if shown.State.Mode != Today || !shown.State.Slot {
+		t.Fatalf("early start: %+v", shown.State)
+	}
+	d := Step(shown.State, Button, mon(6, 29, 58), w)
+	if d.State.Mode != Week || d.State.Slot {
+		t.Fatalf("after press: %+v", d.State)
+	}
+	if !d.State.DismissedUntil.Equal(mon(8, 30, 0)) {
+		t.Errorf("dismissed until = %v, want 08:30", d.State.DismissedUntil)
+	}
+	got := Desired(d.State, w, mon(6, 29, 58)).RotateCron
+	if len(got) == 0 || got[len(got)-1] != "35 6 1" {
+		t.Errorf("desired rotate_cron = %q, want last \"35 6 1\"", got)
+	}
+}
+
+func TestPressAfterEarlyBackToBackStartDismissesSecond(t *testing.T) {
+	w := slotWant()
+	w.Slots = append(w.Slots, Slot{Days: weekdays, From: 8*60 + 30, To: 9 * 60, View: Week})
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(8, 15, 0))
+	shown := Step(s, Timer, mon(8, 29, 56), w)
+	if shown.State.Mode != Week || !shown.State.Slot {
+		t.Fatalf("early start: %+v", shown.State)
+	}
+	d := Step(shown.State, Button, mon(8, 29, 58), w)
+	if !d.State.DismissedUntil.Equal(mon(9, 0, 0)) {
+		t.Errorf("dismissed until = %v, want 09:00", d.State.DismissedUntil)
+	}
+}

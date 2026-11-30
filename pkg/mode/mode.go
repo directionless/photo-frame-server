@@ -181,7 +181,13 @@ func classify(prev State, wk Wake, now time.Time, w Want) triggers {
 	floor := eff.Truncate(time.Minute)
 	if wk == Button && prev.Valid {
 		t := triggers{button: true, ticksThrough: prev.TicksThrough}
-		if _, _, end, ok := activeSlot(w, now); ok {
+		// A slot shown early (within earlyWake of its start) is the one the
+		// press dismisses; otherwise a press just before a slot leaves it be.
+		at := now
+		if prev.Slot {
+			at = eff
+		}
+		if _, _, end, ok := activeSlot(w, at); ok {
 			t.dismissTo = end
 		}
 		return t
