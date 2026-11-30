@@ -91,9 +91,60 @@ func TestDST(t *testing.T) {
 	}
 }
 
-func TestTimeoutRule(t *testing.T) {
+func TestParseDays(t *testing.T) {
+	d, err := ParseDays("1-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Has(time.Monday) || !d.Has(time.Friday) || d.Has(time.Saturday) || d.Has(time.Sunday) {
+		t.Errorf("1-5 = %08b", d)
+	}
+	d, err = ParseDays("1-7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Has(time.Sunday) || !d.Has(time.Monday) {
+		t.Errorf("1-7 = %08b, want Sunday and Monday", d)
+	}
+	d, err = ParseDays("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d != Days(1) {
+		t.Errorf("7 = %08b, want Sunday only", d)
+	}
+	for _, bad := range []string{"8", "1 2", ""} {
+		if _, err := ParseDays(bad); err == nil {
+			t.Errorf("ParseDays(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestExactRule(t *testing.T) {
 	ny := mustLoc(t, "America/New_York")
-	if got := TimeoutRule(time.Date(2026, 11, 29, 14, 37, 12, 0, ny)); got != "37 14 *" {
-		t.Errorf("TimeoutRule = %q, want %q", got, "37 14 *")
+	// 2026-11-29 is a Sunday.
+	if got := ExactRule(time.Date(2026, 11, 29, 14, 38, 0, 0, ny)); got != "38 14 0" {
+		t.Errorf("ExactRule = %q, want %q", got, "38 14 0")
+	}
+}
+
+func TestAnyIn(t *testing.T) {
+	ny := mustLoc(t, "America/New_York")
+	s := mustParse(t, "0 * *")
+	at := func(h, m, sec int) time.Time { return time.Date(2026, 11, 29, h, m, sec, 0, ny) }
+	tests := []struct {
+		name           string
+		after, through time.Time
+		want           bool
+	}{
+		{"tick inside", at(14, 0, 0), at(15, 0, 30), true},
+		{"after itself excluded", at(15, 0, 0), at(15, 40, 0), false},
+		{"after truncates", at(14, 59, 31), at(15, 0, 0), true},
+		{"no tick", at(15, 1, 0), at(15, 59, 59), false},
+	}
+	for _, tt := range tests {
+		if got := s.AnyIn(tt.after, tt.through); got != tt.want {
+			t.Errorf("%s: AnyIn = %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }

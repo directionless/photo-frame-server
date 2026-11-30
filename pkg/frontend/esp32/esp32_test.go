@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/calendar"
+	"github.com/directionless/photo-frame-server/pkg/cron"
 	"github.com/directionless/photo-frame-server/pkg/device"
 	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/photos"
@@ -127,8 +128,8 @@ func TestFullCycle(t *testing.T) {
 		screen mode.Mode
 		cron   []string
 	}{
-		{at(14, 32, 10), mode.Today, []string{"0 * *", "38 14 *"}},
-		{at(14, 33, 20), mode.Week, []string{"0 * *", "39 14 *"}},
+		{at(14, 32, 10), mode.Today, []string{"0 * *", "38 14 0"}},
+		{at(14, 33, 20), mode.Week, []string{"0 * *", "39 14 0"}},
 		{at(14, 34, 0), mode.Photo, []string{"0 * *"}},
 	}
 	for _, st := range steps {
@@ -172,13 +173,20 @@ func Test304(t *testing.T) {
 	ctx := context.Background()
 	p := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 0, 2)})
 	cal := s.Serve(ctx, f, Request{Header: trigger("rotate_button"), Now: at(14, 58, 10), IfNoneMatch: p.ETag})
-	// Hourly slot at 15:00, before the 15:04 timeout: nothing changed.
-	slot := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 20), IfNoneMatch: cal.ETag})
+	// A timer wake before the next photo time, before the 15:04 timeout:
+	// nothing to count, nothing changed.
+	slot := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 59, 0), IfNoneMatch: cal.ETag})
 	if slot.Status != http.StatusNotModified || len(slot.Output.Body) != 0 || slot.ConfigPayload != "" {
 		t.Errorf("unchanged calendar: status %d, %d bytes, payload %q", slot.Status, len(slot.Output.Body), slot.ConfigPayload)
 	}
 	if slot.ETag != cal.ETag {
 		t.Error("304 changed the ETag")
+	}
+	// The hourly photo time at 15:00: the calendar stays, but the tick is
+	// recorded as a pending advance, so the ETag moves.
+	tick := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 20), IfNoneMatch: cal.ETag})
+	if tick.Status != 200 || tick.Screen != mode.Today || tick.ETag == cal.ETag {
+		t.Errorf("tick on calendar: status %d, screen %v, etag changed %v", tick.Status, tick.Screen, tick.ETag != cal.ETag)
 	}
 	again := s.Serve(ctx, f, Request{Header: trigger("rotate_button"), Now: at(15, 1, 0), IfNoneMatch: cal.ETag})
 	if again.Status != 200 {
@@ -303,5 +311,48 @@ func TestHandlerDebugLogsState(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("log lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestSlotViaServe(t *testing.T) {
+	f, _ := testFrame(t)
+	f.Want.Slots = []mode.Slot{{
+		Days: cron.Days(0b0111110), // Monday to Friday
+		From: 6*60 + 30, To: 8*60 + 30, View: mode.Today,
+	}}
+	s := &Server{}
+	ctx := context.Background()
+	mon := func(h, m, sec int) time.Time { return time.Date(2026, 11, 30, h, m, sec, 0, ny) }
+	serve := func(now time.Time, etag string) Response {
+		t.Helper()
+		return s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: now, IfNoneMatch: etag})
+	}
+
+	photo := serve(mon(6, 0, 2), "")
+	if photo.Status != 200 || photo.Screen != mode.Photo {
+		t.Fatalf("first contact: %d %v", photo.Status, photo.Screen)
+	}
+	pos0 := mode.DecodeETag(photo.ETag).Pos
+
+	start := serve(mon(6, 30, 1), photo.ETag)
+	if start.Status != 200 || start.Screen != mode.Today || start.ConfigPayload == "" {
+		t.Fatalf("slot start: %d %v, payload %q", start.Status, start.Screen, start.ConfigPayload)
+	}
+	// The 07:00 and 08:00 photo times fall inside the slot: they count once,
+	// at the end, and the calendar stays up meanwhile.
+	refresh := serve(mon(6, 45, 1), start.ETag)
+	if refresh.Status != 200 || refresh.Screen != mode.Today || refresh.ConfigPayload == "" {
+		t.Fatalf("refresh: %d %v, payload %q", refresh.Status, refresh.Screen, refresh.ConfigPayload)
+	}
+	next := serve(mon(8, 0, 1), refresh.ETag)
+	if next.Screen != mode.Today {
+		t.Fatalf("at 08:00: %v", next.Screen)
+	}
+	end := serve(mon(8, 30, 1), next.ETag)
+	if end.Status != 200 || end.Screen != mode.Photo {
+		t.Fatalf("slot end: %d %v", end.Status, end.Screen)
+	}
+	if got := mode.DecodeETag(end.ETag).Pos; got != pos0+1 {
+		t.Errorf("Pos after slot = %d, want %d", got, pos0+1)
 	}
 }

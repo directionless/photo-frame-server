@@ -143,8 +143,39 @@ func (s Schedule) Next(t time.Time) time.Time {
 	return time.Time{}
 }
 
-// TimeoutRule is a rule matching t's minute and hour on every day, in t's
-// location: "M H *".
-func TimeoutRule(t time.Time) string {
-	return fmt.Sprintf("%d %d *", t.Minute(), t.Hour())
+// AnyIn reports whether some matching minute m satisfies
+// trunc(after) < m <= through.
+func (s Schedule) AnyIn(after, through time.Time) bool {
+	n := s.Next(after)
+	return !n.IsZero() && !n.After(through)
+}
+
+// Days is a set of weekdays: bit i set means time.Weekday(i) matches. Sunday
+// is bit 0; bit 7 is never set.
+type Days uint8
+
+// ParseDays parses one day-of-week field, folding 7 into Sunday (0).
+func ParseDays(field string) (Days, error) {
+	if n := len(strings.Fields(field)); n != 1 {
+		return 0, fmt.Errorf("cron: want 1 day-of-week field, got %d", n)
+	}
+	m, err := parseField(strings.TrimSpace(field), 0, 7)
+	if err != nil {
+		return 0, fmt.Errorf("cron: day-of-week %q: %w", field, err)
+	}
+	if m&(1<<7) != 0 {
+		m |= 1
+	}
+	return Days(m & 0x7f), nil
+}
+
+// Has reports whether w is in the set.
+func (d Days) Has(w time.Weekday) bool {
+	return d&(1<<uint(w)) != 0
+}
+
+// ExactRule is a rule matching only t's minute, hour and weekday, in t's
+// location: "M H DOW".
+func ExactRule(t time.Time) string {
+	return fmt.Sprintf("%d %d %d", t.Minute(), t.Hour(), int(t.Weekday()))
 }
