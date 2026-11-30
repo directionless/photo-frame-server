@@ -2,10 +2,10 @@
 
 # The version baked into the binary: the nearest tag, how many commits past
 # it, the commit, and "-dirty" with uncommitted changes. The release workflow
-# sets it to the tag being released.
-VERSION ?= $(shell git describe --tags --always --dirty)
+# sets it to the tag being released. "dev" before the first commit.
+VERSION ?= $(or $(shell git describe --tags --always --dirty 2>/dev/null),dev)
 # The commit, for -version and the revision label on service_build_info.
-REVISION ?= $(shell git rev-parse HEAD)
+REVISION ?= $(shell git rev-parse --verify --quiet HEAD)
 
 # The platforms `make dist` builds, as GOOS/GOARCH. The linux ones also go
 # into the container image.
