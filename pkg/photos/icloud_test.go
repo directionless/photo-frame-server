@@ -318,8 +318,8 @@ func TestICloudList(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	want := []Photo{
-		{Source: at.album, Name: guid1, Fingerprint: "icloud:big1checksum"},
-		{Source: at.album, Name: guid2, Fingerprint: "icloud:big2checksum"},
+		{Source: at.album, Name: guid1, Fingerprint: "icloud:big1checksum", Taken: time.Date(2025, 12, 29, 12, 47, 16, 0, time.UTC)},
+		{Source: at.album, Name: guid2, Fingerprint: "icloud:big2checksum", Taken: time.Date(2025, 12, 30, 8, 1, 2, 0, time.UTC)},
 	}
 	if !slices.Equal(ps, want) {
 		t.Errorf("List = %+v, want %+v", ps, want)
@@ -406,6 +406,28 @@ func TestICloudOpenNoLink(t *testing.T) {
 	}
 	if n := at.apple.count("real download"); n != 0 {
 		t.Errorf("downloads = %d, want 0", n)
+	}
+}
+
+func TestICloudTakenMissingOrBad(t *testing.T) {
+	for _, date := range []string{``, `"dateCreated": "not a date",`, `"dateCreated": "",`} {
+		at := newAlbumTest(t)
+		at.apple.set(func(f *fakeApple) {
+			f.stream = strings.ReplaceAll(f.stream, `"dateCreated": "2025-12-29T12:47:16Z",`, date)
+		})
+		ps, err := at.album.List(context.Background())
+		at.noTokenErr(err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range ps {
+			if p.Name == guid1 && !p.Taken.IsZero() {
+				t.Errorf("%q: Taken = %v, want zero", date, p.Taken)
+			}
+			if p.Name == guid2 && p.Taken.IsZero() {
+				t.Errorf("%q: other photo lost its Taken", date)
+			}
+		}
 	}
 }
 

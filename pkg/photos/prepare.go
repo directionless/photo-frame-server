@@ -23,26 +23,27 @@ var maxPixels = 64_000_000
 var renderSlot = make(chan struct{}, 1)
 
 // Prepare reads a photo from r and returns it at exactly size, cropped to cover,
-// with its EXIF orientation applied. It decodes once at full size, shrinks
+// with its EXIF orientation applied, and the photo's EXIF metadata. It decodes once at full size, shrinks
 // cheaply to about twice the target, resizes well from there, and rotates
 // only the small result.
-func Prepare(r io.Reader, size image.Point) (image.Image, error) {
+func Prepare(r io.Reader, size image.Point) (*image.RGBA, Meta, error) {
 	br := bufio.NewReaderSize(r, headerPeek)
 	head, err := br.Peek(headerPeek)
 	if err != nil && err != io.EOF && err != bufio.ErrBufferFull {
-		return nil, err
+		return nil, Meta{}, err
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(head))
 	if err != nil {
 		if len(head) == headerPeek {
-			return nil, errors.New("image size header not within the first 256 KB")
+			return nil, Meta{}, errors.New("image size header not within the first 256 KB")
 		}
-		return nil, fmt.Errorf("decode: %w", err)
+		return nil, Meta{}, fmt.Errorf("decode: %w", err)
 	}
 	if cfg.Width*cfg.Height > maxPixels {
-		return nil, fmt.Errorf("%d×%d is over the %d MP limit", cfg.Width, cfg.Height, maxPixels/1_000_000)
+		return nil, Meta{}, fmt.Errorf("%d×%d is over the %d MP limit", cfg.Width, cfg.Height, maxPixels/1_000_000)
 	}
-	o := Orientation(bytes.NewReader(head))
+	meta := ReadMeta(head)
+	o := meta.Orientation
 	target := size
 	if o >= 5 { // rotated 90°: scale to the swapped size, rotate after
 		target = image.Pt(size.Y, size.X)
@@ -52,7 +53,7 @@ func Prepare(r io.Reader, size image.Point) (image.Image, error) {
 	defer func() { <-renderSlot }()
 	img, _, err := image.Decode(br)
 	if err != nil {
-		return nil, fmt.Errorf("decode: %w", err)
+		return nil, Meta{}, fmt.Errorf("decode: %w", err)
 	}
 	src := coverRect(img.Bounds(), target)
 	if src.Dx() > 2*target.X && src.Dy() > 2*target.Y {
@@ -62,7 +63,7 @@ func Prepare(r io.Reader, size image.Point) (image.Image, error) {
 	}
 	out := image.NewRGBA(image.Rectangle{Max: target})
 	draw.CatmullRom.Scale(out, out.Bounds(), img, src, draw.Src, nil)
-	return orientRGBA(out, o), nil
+	return orientRGBA(out, o), meta, nil
 }
 
 // coverRect is the centered part of b with size's aspect ratio, at least one

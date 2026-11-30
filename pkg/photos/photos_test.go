@@ -129,6 +129,9 @@ func TestFolderPhotos(t *testing.T) {
 		t.Fatalf("List = %v, %v", got, err)
 	}
 	p := got[0]
+	if !p.Taken.IsZero() {
+		t.Errorf("folder photo Taken = %v, want zero", p.Taken)
+	}
 	if p.Name != "sub/a.jpg" || p.Source != Source(f) {
 		t.Errorf("photo = %+v", p)
 	}
@@ -270,7 +273,7 @@ func TestPrepareLargePhotoMemory(t *testing.T) {
 
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	out, err := Prepare(bytes.NewReader(body), image.Pt(800, 480))
+	out, _, err := Prepare(bytes.NewReader(body), image.Pt(800, 480))
 	runtime.ReadMemStats(&after)
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +288,7 @@ func TestPrepareLargePhotoMemory(t *testing.T) {
 }
 
 func TestPrepareRotates(t *testing.T) {
-	img, err := Prepare(bytes.NewReader(jpegWithOrientation(t, 40, 20, 6, binary.LittleEndian)), image.Pt(480, 800))
+	img, _, err := Prepare(bytes.NewReader(jpegWithOrientation(t, 40, 20, 6, binary.LittleEndian)), image.Pt(480, 800))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,13 +312,13 @@ func TestPrepareRejectsHuge(t *testing.T) {
 	old := maxPixels
 	maxPixels = 100
 	defer func() { maxPixels = old }()
-	if _, err := Prepare(bytes.NewReader(jpegWithOrientation(t, 40, 20, 0, nil)), image.Pt(800, 480)); err == nil {
+	if _, _, err := Prepare(bytes.NewReader(jpegWithOrientation(t, 40, 20, 0, nil)), image.Pt(800, 480)); err == nil {
 		t.Error("oversized photo accepted")
 	}
 }
 
 func TestPrepareThinImage(t *testing.T) {
-	img, err := Prepare(bytes.NewReader(jpegWithOrientation(t, 3000, 2, 0, nil)), image.Pt(800, 480))
+	img, _, err := Prepare(bytes.NewReader(jpegWithOrientation(t, 3000, 2, 0, nil)), image.Pt(800, 480))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +333,7 @@ func TestPrepareCovers(t *testing.T) {
 		"tall.jpg": jpegWithOrientation(t, 300, 900, 0, nil),
 	}
 	for name, size := range map[string]image.Point{"sq.jpg": {800, 480}, "tall.jpg": {480, 800}} {
-		img, err := Prepare(bytes.NewReader(bodies[name]), size)
+		img, _, err := Prepare(bytes.NewReader(bodies[name]), size)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -347,7 +350,7 @@ func (p plainReader) Read(b []byte) (int, error) { return p.r.Read(b) }
 
 func TestPrepareFromPlainReader(t *testing.T) {
 	body := jpegWithOrientation(t, 40, 20, 6, binary.LittleEndian)
-	img, err := Prepare(plainReader{bytes.NewReader(body)}, image.Pt(480, 800))
+	img, _, err := Prepare(plainReader{bytes.NewReader(body)}, image.Pt(480, 800))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +369,7 @@ func TestPrepareHeaderTooFar(t *testing.T) {
 		com = append(com, make([]byte, 65533)...)
 	}
 	padded := slices.Concat(body[:2], com, body[2:])
-	_, err := Prepare(bytes.NewReader(padded), image.Pt(800, 480))
+	_, _, err := Prepare(bytes.NewReader(padded), image.Pt(800, 480))
 	if err == nil || !strings.Contains(err.Error(), "256 KB") {
 		t.Errorf("err = %v, want one mentioning 256 KB", err)
 	}
@@ -374,7 +377,7 @@ func TestPrepareHeaderTooFar(t *testing.T) {
 
 func TestTruncatedJPEG(t *testing.T) {
 	b := jpegWithOrientation(t, 40, 20, 1, binary.BigEndian)
-	if _, err := Prepare(bytes.NewReader(b[:len(b)/2]), image.Pt(800, 480)); err == nil {
+	if _, _, err := Prepare(bytes.NewReader(b[:len(b)/2]), image.Pt(800, 480)); err == nil {
 		t.Error("truncated JPEG prepared without error")
 	}
 }

@@ -180,6 +180,7 @@ type webstream struct {
 	StreamName string `json:"streamName"`
 	Photos     []struct {
 		PhotoGUID      string                     `json:"photoGuid"`
+		DateCreated    string                     `json:"dateCreated"`
 		MediaAssetType string                     `json:"mediaAssetType"`
 		Derivatives    map[string]albumDerivative `json:"derivatives"`
 	} `json:"photos"`
@@ -235,7 +236,8 @@ func (a *ICloudAlbum) fetchList(ctx context.Context) (string, []Photo, error) {
 		if best == "" {
 			continue
 		}
-		photos = append(photos, Photo{Source: a, Name: p.PhotoGUID, Fingerprint: "icloud:" + best})
+		taken, _ := time.Parse(time.RFC3339, p.DateCreated) // zero if missing or unparsable
+		photos = append(photos, Photo{Source: a, Name: p.PhotoGUID, Fingerprint: "icloud:" + best, Taken: taken.UTC()})
 	}
 	slices.SortFunc(photos, func(x, y Photo) int { return strings.Compare(x.Name, y.Name) })
 	return ws.StreamName, photos, nil

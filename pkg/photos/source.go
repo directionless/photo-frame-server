@@ -3,6 +3,7 @@ package photos
 import (
 	"context"
 	"io"
+	"time"
 )
 
 // Photo is one photo from a Source.
@@ -14,6 +15,8 @@ type Photo struct {
 	// Fingerprint identifies the photo's content across sources, so the same
 	// photo reached two ways shows once. It changes when the photo does.
 	Fingerprint string
+	// Taken is the source's own capture time, zero if it has none.
+	Taken time.Time
 }
 
 // Source is somewhere photos come from. Implementations are safe for

@@ -188,7 +188,7 @@ func preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (image.
 	}
 	defer r.Close()
 	metrics.Activity(metrics.PhotoFetch)
-	img, err := photos.Prepare(r, size)
+	img, _, err := photos.Prepare(r, size)
 	if err != nil {
 		return nil, &stageError{metrics.StageDecode, err}
 	}
