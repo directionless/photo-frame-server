@@ -70,7 +70,7 @@ func (f *Frame) prefetchPhoto(p photos.Photo, size image.Point) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), prefetchLimit)
 	defer cancel()
-	out, res, err := f.photoOutput(ctx, p, size)
+	out, _, err := f.photoOutput(ctx, p, size)
 	if err != nil {
 		// A budget overrun means a frame waited too long, so isn't counted here.
 		if stage := errorStage(err); stage != "" {
@@ -79,9 +79,8 @@ func (f *Frame) prefetchPhoto(p photos.Photo, size image.Point) {
 		slog.Debug("prefetch failed", "frame", f.Name, "source", p.Source.String(), "photo", p.Name, "err", err)
 		return
 	}
-	if res == cacheHitDisk {
-		return // already a cheap read away
-	}
+	// Kept even when it came from the disk cache, so the next wake doesn't
+	// depend on the shared cache not evicting it.
 	s := &f.prefetch
 	s.mu.Lock()
 	s.key, s.out = key, out

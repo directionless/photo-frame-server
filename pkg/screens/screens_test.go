@@ -446,15 +446,19 @@ func renderAt(f *Frame, portrait bool) Output {
 	return out
 }
 
+// A second frame sharing the cache, so the first frame's prefetch slot
+// doesn't serve it.
 func TestRenderPhotoCacheHit(t *testing.T) {
 	src := newCountingSource(t, "a")
-	f := cachedFrame(t, src, openCache(t, t.TempDir()))
+	cache := openCache(t, t.TempDir())
+	f := cachedFrame(t, src, cache)
 	misses, hits := cacheCount(f.Name, "miss"), cacheCount(f.Name, "hit_disk")
 	first := renderAt(f, false)
+	f.waitPrefetch()
 	if d := cacheCount(f.Name, "miss") - misses; src.opens.Load() != 1 || d != 1 {
 		t.Fatalf("first render: opens %d, misses rose by %v", src.opens.Load(), d)
 	}
-	second := renderAt(f, false)
+	second := renderAt(cachedFrame(t, src, cache), false)
 	if src.opens.Load() != 1 {
 		t.Errorf("second render opened the source (%d opens)", src.opens.Load())
 	}

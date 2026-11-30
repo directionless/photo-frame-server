@@ -6,6 +6,7 @@ import (
 	"image"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 
@@ -80,8 +81,14 @@ func TestPrefetchServesNextPhoto(t *testing.T) {
 	}
 	st.Pos++
 	out, _ := renderState(f, st)
-	if n := len(src.opens()); n != 2 {
-		t.Errorf("rendering the next position opened the source (%d opens)", n)
+	f.waitPrefetch() // the prefetch of position 2
+	list, _ := photoListing(t, src)
+	var want []string
+	for pos := range uint32(3) {
+		want = append(want, photos.Pick(list, st.Seed, pos)[0].Name)
+	}
+	if got := src.opens(); !slices.Equal(got, want) {
+		t.Errorf("opens = %v, want positions 0, 1 and 2 once each: %v", got, want)
 	}
 	if out.ContentType != "image/jpeg" {
 		t.Errorf("content type %q", out.ContentType)
@@ -163,11 +170,12 @@ func TestPrefetchFailureLeavesSlotEmpty(t *testing.T) {
 	}
 	st.Pos++
 	out, _ := renderState(f, st)
+	f.waitPrefetch()
 	if out.ContentType != "image/jpeg" {
 		t.Errorf("content type %q, want the photo", out.ContentType)
 	}
-	if n := len(src.opens()); n < 3 {
-		t.Errorf("opens = %d, want the request to fetch again", n)
+	if n := len(src.opens()); n != 4 {
+		t.Errorf("opens = %v, want the request to fetch again, then a prefetch", src.opens())
 	}
 	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 0 {
 		t.Errorf("hit_prefetch rose by %v, want 0", v)
