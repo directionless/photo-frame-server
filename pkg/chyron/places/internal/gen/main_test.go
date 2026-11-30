@@ -45,7 +45,9 @@ func testInputs(t *testing.T) inputs {
 		zones: "CountryCode\tTimeZoneId\tGMT\n" +
 			"US\tAmerica/New_York\t-5\n" +
 			"CH\tEurope/Zurich\t1\n" +
-			"US\tAmerica/Chicago\t-6\n",
+			"US\tAmerica/Chicago\t-6\n" +
+			"CH\tEurope/Busingen\t1\n" +
+			"DE\tEurope/Busingen\t1\n",
 	}
 }
 
@@ -84,6 +86,18 @@ func TestBuildSortedAndRegionless(t *testing.T) {
 		"Albany\t2\t1\t4265\t-7376\n"
 	if got := gunzip(t, files["cities.tsv.gz"]); got != want {
 		t.Errorf("cities = %q, want %q", got, want)
+	}
+}
+
+func TestParseZonesDropsAmbiguous(t *testing.T) {
+	got := parseZones("CountryCode\tTimeZoneId\n" +
+		"CH\tEurope/Busingen\n" +
+		"DE\tEurope/Busingen\n" +
+		"CH\tEurope/Zurich\n" +
+		"CH\tEurope/Zurich\n")
+	want := [][2]string{{"Europe/Zurich", "CH"}}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Errorf("zones = %v, want %v", got, want)
 	}
 }
 

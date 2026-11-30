@@ -42,9 +42,10 @@
 //	zones.tsv.gz      one row per IANA time zone GeoNames lists, sorted by
 //	                  zone ID:
 //	                    zone ID (e.g. "Europe/Zurich")
-//	                    country code the zone is listed under (a zone that
-//	                      GeoNames lists under several countries keeps
-//	                      the first, in sorted order)
+//	                    country code the zone is listed under
+//	                  A zone that GeoNames lists under more than one country
+//	                  is ambiguous and has no row at all, so looking it up
+//	                  finds nothing, the same as an unknown zone.
 //
 // Every output file must be under 900 KB: the repo's guard rejects files
 // over 1 MB.
@@ -359,8 +360,8 @@ func parseCountries(text string) [][2]string {
 }
 
 // parseZones returns {zone ID, country code} rows sorted by zone, skipping
-// the header line. A zone listed under several countries keeps the first
-// country in sorted order.
+// the header line. A zone listed under more than one country is ambiguous and
+// is dropped.
 func parseZones(text string) [][2]string {
 	var out [][2]string
 	r := splitRows(text, true)
@@ -379,14 +380,19 @@ func parseZones(text string) [][2]string {
 		}
 		return out[i][1] < out[j][1]
 	})
-	dedup := out[:0]
-	for _, z := range out {
-		if len(dedup) > 0 && dedup[len(dedup)-1][0] == z[0] {
-			continue
+	var keep [][2]string
+	for i, z := range out {
+		same := func(o [2]string) bool { return o[0] == z[0] }
+		if (i > 0 && same(out[i-1]) && out[i-1][1] != z[1]) ||
+			(i+1 < len(out) && same(out[i+1]) && out[i+1][1] != z[1]) {
+			continue // another country lists this zone too
 		}
-		dedup = append(dedup, z)
+		if len(keep) > 0 && keep[len(keep)-1] == z {
+			continue // listed twice under the same country
+		}
+		keep = append(keep, z)
 	}
-	return dedup
+	return keep
 }
 
 // writeFiles writes each file into dir, failing before writing anything if
