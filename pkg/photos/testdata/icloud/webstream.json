@@ -1,0 +1,56 @@
+{
+  "streamName": "Test Album",
+  "userFirstName": "Ada",
+  "userLastName": "Example",
+  "streamCtag": "FT;1;2025-12-29",
+  "itemsReturned": "4",
+  "locations": {},
+  "photos": [
+    {
+      "photoGuid": "B1A2C3D4-0002-4000-8000-000000000002",
+      "batchGuid": "BATCH-2",
+      "dateCreated": "2025-12-30T08:01:02Z",
+      "caption": "",
+      "width": "2048",
+      "height": "1536",
+      "derivatives": {
+        "342": {"checksum": "small2checksum", "fileSize": "29000", "width": "342", "height": "256"},
+        "2048": {"checksum": "big2checksum", "fileSize": "900000", "width": "2048", "height": "1536"}
+      }
+    },
+    {
+      "photoGuid": "A1A2C3D4-0001-4000-8000-000000000001",
+      "batchGuid": "BATCH-1",
+      "dateCreated": "2025-12-29T12:47:16Z",
+      "caption": "Camera original",
+      "width": "6192",
+      "height": "4128",
+      "derivatives": {
+        "385": {"checksum": "small1checksum", "fileSize": "31000", "width": "385", "height": "257"},
+        "2304": {"checksum": "big1checksum", "fileSize": "8500000", "width": "6192", "height": "4128"}
+      }
+    },
+    {
+      "photoGuid": "C1A2C3D4-0003-4000-8000-000000000003",
+      "batchGuid": "BATCH-3",
+      "dateCreated": "2025-12-31T09:00:00Z",
+      "caption": "A video",
+      "mediaAssetType": "video",
+      "width": "1920",
+      "height": "1080",
+      "derivatives": {
+        "PosterFrame": {"checksum": "posterchecksum", "fileSize": "200000", "width": "1920", "height": "1080"},
+        "720p": {"checksum": "videochecksum", "fileSize": "9000000", "width": "1280", "height": "720"}
+      }
+    },
+    {
+      "photoGuid": "D1A2C3D4-0004-4000-8000-000000000004",
+      "batchGuid": "BATCH-4",
+      "dateCreated": "2026-01-01T00:00:00Z",
+      "caption": "",
+      "width": "1000",
+      "height": "800",
+      "derivatives": {}
+    }
+  ]
+}

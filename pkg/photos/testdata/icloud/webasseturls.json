@@ -1,0 +1,17 @@
+{
+  "items": {
+    "big1checksum": {
+      "url_expiry": "2026-11-30T12:20:00Z",
+      "url_location": "{{HOST}}",
+      "url_path": "/S/A1A2C3D4/IMG_1.JPG?o=AbCdEf&v=1&z=https%3A%2F%2Fexample&x=1&a=Xyz&e=1764505200&r=abc&s=def"
+    },
+    "big2checksum": {
+      "url_expiry": "2026-11-30T12:20:00Z",
+      "url_location": "{{HOST}}",
+      "url_path": "/S/B1A2C3D4/IMG_2.JPG?o=GhIjKl&v=1&x=1&e=1764505200"
+    }
+  },
+  "locations": {
+    "{{HOST}}": {"scheme": "https", "hosts": ["{{HOST}}"]}
+  }
+}
