@@ -339,7 +339,49 @@ func TestFrameChyronAndCountry(t *testing.T) {
 	if on := frames["on"]; !on.Chyron || on.Country != "US" {
 		t.Errorf("on: Chyron=%v Country=%q, want true, US", on.Chyron, on.Country)
 	}
-	if off := frames["off"]; off.Chyron || off.Country != "GB" {
-		t.Errorf("off: Chyron=%v Country=%q, want false, GB", off.Chyron, off.Country)
+	if off := frames["off"]; off.Chyron || off.Country != "" {
+		t.Errorf("off: Chyron=%v Country=%q, want false, empty", off.Chyron, off.Country)
+	}
+}
+
+func TestChyronUnknownZoneWarns(t *testing.T) {
+	dir := t.TempDir()
+	frame := func(name, tz, extra string) string {
+		return fmt.Sprintf(`  %s:
+    type: esp32-photoframe
+    device: reterminal-e1002
+    token: t-%[1]s
+    timezone: %s
+    photo_schedule: ["0 * *"]
+    photos:
+      - directory: %s
+%s`, name, tz, dir, extra)
+	}
+	chyron := "    chyron: true\n"
+	body := "frames:\n" +
+		frame("alias", "US/Eastern", chyron) +
+		frame("utc", "UTC", chyron) +
+		frame("etc", "Etc/GMT+5", chyron) +
+		frame("known", "Europe/London", chyron) +
+		frame("off", "US/Pacific", "")
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(newLogger(&logs, false))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	if _, _, err := newFrames(cfg, http.DefaultClient); err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "frame=alias") || !strings.Contains(out, "timezone=US/Eastern") {
+		t.Errorf("want one warning naming frame alias and US/Eastern, got:\n%s", out)
 	}
 }

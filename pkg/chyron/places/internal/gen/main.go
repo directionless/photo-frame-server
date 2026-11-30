@@ -330,7 +330,7 @@ func parseCities(zipData []byte) ([]city, error) {
 	var out []city
 	for n, f := range splitRows(string(text), false) {
 		if len(f) < 15 {
-			return nil, fmt.Errorf("cities5000.txt row %d: %d columns, want 19", n+1, len(f))
+			return nil, fmt.Errorf("cities5000.txt row %d: %d columns, want at least 15", n+1, len(f))
 		}
 		if skipFeature[f[7]] {
 			continue

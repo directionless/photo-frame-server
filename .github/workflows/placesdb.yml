@@ -1,7 +1,9 @@
 # Refreshes the embedded city list (pkg/chyron/places/data) from GeoNames each
 # quarter and opens a pull request if it changed. The last step fails unless
 # the repo allows GitHub Actions to create pull requests (Settings > Actions >
-# General); that failure is expected until someone turns it on.
+# General); that failure is expected until someone turns it on. A pull request
+# opened with GITHUB_TOKEN doesn't trigger test.yml, which is why this job runs
+# `make check` itself.
 name: placesdb
 
 on:

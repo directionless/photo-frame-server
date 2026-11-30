@@ -83,7 +83,6 @@ type db struct {
 	cities    []city
 	regions   []region
 	countries []country
-	zones     map[string]string
 }
 
 var load = sync.OnceValue(func() *db {
@@ -94,6 +93,19 @@ var load = sync.OnceValue(func() *db {
 		panic(fmt.Sprintf("places: bad embedded data: %v", err))
 	}
 	return d
+})
+
+// loadZones decodes only the small zone table, so CountryForZone never pays
+// for the city table.
+var loadZones = sync.OnceValue(func() map[string]string {
+	zones := map[string]string{}
+	if err := rows("data/zones.tsv.gz", 2, func(f []string) error {
+		zones[f[0]] = f[1]
+		return nil
+	}); err != nil {
+		panic(fmt.Sprintf("places: bad embedded data: %v", err))
+	}
+	return zones
 })
 
 func rows(name string, fields int, fn func(f []string) error) error {
@@ -132,7 +144,7 @@ func index(s string, n int) (int, error) {
 }
 
 func decode() (*db, error) {
-	d := &db{zones: map[string]string{}}
+	d := &db{}
 	if err := rows("data/countries.tsv.gz", 2, func(f []string) error {
 		d.countries = append(d.countries, country{code: f[0], name: f[1]})
 		return nil
@@ -141,12 +153,6 @@ func decode() (*db, error) {
 	}
 	if err := rows("data/regions.tsv.gz", 3, func(f []string) error {
 		d.regions = append(d.regions, region{country: f[0], code: f[1], name: f[2]})
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if err := rows("data/zones.tsv.gz", 2, func(f []string) error {
-		d.zones[f[0]] = f[1]
 		return nil
 	}); err != nil {
 		return nil, err
@@ -250,7 +256,7 @@ func Lookup(lat, lon float64) Match {
 // CountryForZone returns the ISO code of the one country an IANA time zone is
 // listed under, or "" if the zone is unknown or belongs to several countries.
 func CountryForZone(zone string) string {
-	return load().zones[zone]
+	return loadZones()[zone]
 }
 
 // Version is a hex SHA-256 of the embedded data, so callers can tell when

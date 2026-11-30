@@ -68,6 +68,16 @@ func TestDrawEmptyLabelUntouched(t *testing.T) {
 	}
 }
 
+func TestDrawNothingFitsLeavesNoBar(t *testing.T) {
+	t.Parallel()
+	img := grayImage(6, 6, 0.3) // nothing fits in 6px
+	want := bytes.Clone(img.Pix)
+	Draw(img, Label{Places: []string{"Lisbon, Portugal"}})
+	if !bytes.Equal(img.Pix, want) {
+		t.Error("label that cannot fit still painted a bar")
+	}
+}
+
 func TestDrawBarGeometry(t *testing.T) {
 	t.Parallel()
 	for _, size := range []image.Point{{800, 480}, {480, 800}} {

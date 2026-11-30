@@ -176,6 +176,10 @@ func readTIFF(t []byte, m *Meta) {
 	}
 }
 
+// minYear is the earliest capture year believed; cameras with an unset clock
+// write years like 0000.
+const minYear = 1900
+
 // taken reads DateTimeOriginal (with its offset, if any) from an Exif IFD.
 func (r tiffReader) taken(off int) time.Time {
 	var date, offset string
@@ -195,7 +199,7 @@ func (r tiffReader) taken(off int) time.Time {
 		}
 	}
 	t, err := time.ParseInLocation("2006:01:02 15:04:05", date, loc)
-	if err != nil {
+	if err != nil || t.Year() < minYear {
 		return time.Time{}
 	}
 	return t

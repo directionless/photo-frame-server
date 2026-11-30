@@ -201,6 +201,14 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 				sources[key] = src
 			}
 		}
+		country := ""
+		if fc.Chyron {
+			country = places.CountryForZone(fc.Timezone)
+			if country == "" && fc.Timezone != "UTC" && !strings.HasPrefix(fc.Timezone, "Etc/") {
+				slog.Warn("chyron: time zone has no single country, so places will show their country",
+					"frame", name, "timezone", fc.Timezone)
+			}
+		}
 		frames[name] = &screens.Frame{
 			Name:     name,
 			Device:   dev,
@@ -210,7 +218,7 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 			Loc:      fc.Location(),
 			Cache:    cache,
 			Chyron:   fc.Chyron,
-			Country:  places.CountryForZone(fc.Timezone),
+			Country:  country,
 		}
 		tokens[name] = fc.Token
 		metrics.InitFrame(name)

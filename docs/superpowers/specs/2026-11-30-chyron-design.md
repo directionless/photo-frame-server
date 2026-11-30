@@ -145,9 +145,10 @@ landscape screen, about 40 in portrait). Try each until the text fits; the
 date is never cut:
 1. The full text.
 2. The region or country abbreviated, where a short form exists: GeoNames'
-   letter codes for regions ("Cambridge, MA", "Vancouver, BC") and ISO codes
-   for countries ("Lisbon, PT"). Regions whose code is numeric (most outside
-   the US, Canada and Australia) aren't abbreviated.
+   letter codes for regions and ISO codes for countries ("Lisbon, PT"). In
+   practice only US states abbreviate ("Cambridge, MA"); GeoNames gives
+   regions elsewhere, Canada and Australia included, numeric codes, which
+   aren't abbreviated.
 3. The city dropped, keeping the full region or country ("Massachusetts").
 4. Whatever remains, shortened with the existing `fitText` ellipsis.
 

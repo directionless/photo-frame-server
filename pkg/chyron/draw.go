@@ -38,6 +38,13 @@ func Draw(img *image.RGBA, l Label) {
 	barH := scaled(barHeight, k)
 	pad := scaled(padding, k)
 
+	face := render.Faces(fontSize*k, true)
+	defer face.Close()
+	text := l.Fit(face, b.Dx()-2*pad)
+	if text == "" {
+		return // too narrow for anything: no empty bar
+	}
+
 	bar, ink := color.NRGBA{0, 0, 0, 150}, color.NRGBA{255, 255, 255, 255}
 	if stripLuma(img, barH) > Threshold {
 		bar, ink = color.NRGBA{255, 255, 255, 170}, color.NRGBA{0, 0, 0, 255}
@@ -45,9 +52,6 @@ func Draw(img *image.RGBA, l Label) {
 	rect := image.Rect(b.Min.X, b.Max.Y-barH, b.Max.X, b.Max.Y).Intersect(b)
 	draw.Draw(img, rect, image.NewUniform(bar), image.Point{}, draw.Over)
 
-	face := render.Faces(fontSize*k, true)
-	defer face.Close()
-	text := l.Fit(face, b.Dx()-2*pad)
 	d := font.Drawer{
 		Dst:  img,
 		Src:  image.NewUniform(ink),

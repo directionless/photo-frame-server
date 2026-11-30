@@ -88,7 +88,12 @@ func placeForms(m places.Match, home string) []string {
 		if useRegion {
 			name, code = m.Region, letterCode(m.RegionCode)
 		}
-		forms = []string{join(m.City, name), join(m.City, code), name}
+		if strings.EqualFold(m.City, name) {
+			// A city-state: "Singapore, Singapore" says it twice.
+			forms = []string{m.City}
+		} else {
+			forms = []string{join(m.City, name), join(m.City, code), name}
+		}
 	case places.Area:
 		name, code := m.Country, m.CountryCode
 		if atHome && m.Region != "" {

@@ -132,7 +132,7 @@ func TestMetaTaken(t *testing.T) {
 }
 
 func TestMetaTakenBogus(t *testing.T) {
-	for _, s := range []string{"0000:00:00 00:00:00", "", "2025:12:29", "garbage", "2025:13:40 25:61:61"} {
+	for _, s := range []string{"0000:00:00 00:00:00", "0000:01:01 00:00:00", "1899:12:31 23:59:59", "", "2025:12:29", "garbage", "2025:13:40 25:61:61"} {
 		j := exifJPEG(t, binary.LittleEndian, 1, []ifdEntry{ascii(0x9003, s)}, nil)
 		if got := ReadMeta(j).Taken; !got.IsZero() {
 			t.Errorf("%q: Taken = %v, want zero", s, got)
