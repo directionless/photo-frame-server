@@ -142,6 +142,30 @@ func TestCheckConfig(t *testing.T) {
 	}
 }
 
+func TestOverrideCache(t *testing.T) {
+	cfg := &config.Config{PhotoCacheDir: "/from/config", PhotoCacheMaxMB: 500}
+	if err := overrideCache(cfg, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PhotoCacheDir != "/from/config" || cfg.PhotoCacheMaxMB != 500 {
+		t.Errorf("unset flags changed the config: %q, %d", cfg.PhotoCacheDir, cfg.PhotoCacheMaxMB)
+	}
+	if err := overrideCache(cfg, "/scratch", 200); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PhotoCacheDir != "/scratch" || cfg.PhotoCacheMaxMB != 200 {
+		t.Errorf("flags didn't override: %q, %d", cfg.PhotoCacheDir, cfg.PhotoCacheMaxMB)
+	}
+	if err := overrideCache(cfg, "", -1); err == nil {
+		t.Error("negative size accepted")
+	}
+
+	var out, errOut bytes.Buffer
+	if code := run([]string{"-config", "../../config.example.yaml", "-check-config", "-photo-cache-max-mb", "-5"}, &out, &errOut); code != 2 {
+		t.Errorf("negative -photo-cache-max-mb: exit %d, want 2", code)
+	}
+}
+
 func TestDebugLogging(t *testing.T) {
 	cfg, err := config.Load(writeConfig(t, false, "America/New_York"))
 	if err != nil {

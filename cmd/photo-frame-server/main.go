@@ -45,6 +45,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	check := fs.Bool("check-config", false, "validate the config and exit")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	debug := fs.Bool("debug", false, "log every HTTP request and response, headers included, and each frame's decoded state (not for production)")
+	cacheDir := fs.String("photo-cache-dir", "", "cache finished photos in this directory, overriding the config's photo_cache_dir")
+	cacheMB := fs.Int("photo-cache-max-mb", 0, "the photo cache's size cap in MB, overriding the config's photo_cache_max_mb")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "%s\n\nUsage: photo-frame-server -config FILE [flags]\n\n", buildinfo.String("photo-frame-server"))
 		fs.PrintDefaults()
@@ -68,6 +70,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if err := overrideCache(cfg, *cacheDir, *cacheMB); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
 	}
 	if *check {
 		fmt.Fprintln(stdout, "config ok")
@@ -106,6 +112,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// overrideCache applies the -photo-cache-dir and -photo-cache-max-mb flags
+// over the config, so a deployment (the Helm chart) can give the server a
+// scratch cache directory without editing the config file. Unset flags
+// (empty, 0) leave the config's values alone.
+func overrideCache(cfg *config.Config, dir string, maxMB int) error {
+	if maxMB < 0 {
+		return fmt.Errorf("-photo-cache-max-mb %d: must not be negative", maxMB)
+	}
+	if dir != "" {
+		cfg.PhotoCacheDir = dir
+	}
+	if maxMB > 0 {
+		cfg.PhotoCacheMaxMB = maxMB
+	}
+	return nil
 }
 
 func newLogger(w io.Writer, debug bool) *slog.Logger {

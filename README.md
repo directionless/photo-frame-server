@@ -60,7 +60,9 @@ real one out of git. See [config.example.yaml](config.example.yaml).
   by all frames, that keeps finished images so a repeat costs no download or
   resize, and the most space it may use in MB (default 500). Without
   `photo_cache_dir` nothing is cached on disk. If the directory can't be
-  used, the server logs a warning and runs without it.
+  used, the server logs a warning and runs without it. The flags
+  `-photo-cache-dir` and `-photo-cache-max-mb` override both settings; the
+  Helm chart uses them.
 - `chyron`: `true` draws each photo's date (month and year) and place on a
   bar along its bottom edge. The date comes from the photo's EXIF, or the
   source's own date; the place from its GPS position, matched offline to the
@@ -134,6 +136,18 @@ photoVolumes:
       nfs:
         server: nas.lan
         path: /volume1/photos/family
+```
+
+The chart gives the server a photo cache on an `emptyDir` volume, so there is
+no storage to provision: it lasts as long as the pod and starts empty after a
+restart, which only costs a few extra downloads. It overrides any
+`photo_cache_dir` in the config. Change its size, or set `dir` blank to run
+without it:
+
+```yaml
+photoCache:
+  dir: /var/cache/photo-frame-server
+  sizeMB: 500
 ```
 
 ## Development

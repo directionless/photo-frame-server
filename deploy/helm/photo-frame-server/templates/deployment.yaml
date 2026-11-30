@@ -1,6 +1,10 @@
 {{- if not .Values.config.existingSecret }}
 {{- fail "config.existingSecret is required: a Secret holding the config file" }}
 {{- end }}
+{{- $cache := .Values.photoCache }}
+{{- if and $cache.dir (le (int $cache.sizeMB) 0) }}
+{{- fail "photoCache.sizeMB must be positive when photoCache.dir is set" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,7 +33,18 @@ spec:
         - name: server
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["-config", "/etc/photo-frame-server/{{ .Values.config.key }}"{{ if .Values.debug }}, "-debug"{{ end }}]
+          args:
+            - -config
+            - /etc/photo-frame-server/{{ .Values.config.key }}
+            {{- if .Values.debug }}
+            - -debug
+            {{- end }}
+            {{- if $cache.dir }}
+            - -photo-cache-dir
+            - {{ $cache.dir | quote }}
+            - -photo-cache-max-mb
+            - {{ $cache.sizeMB | quote }}
+            {{- end }}
           {{- with .Values.goMemLimit }}
           env:
             - name: GOMEMLIMIT
@@ -58,6 +73,10 @@ spec:
               mountPath: {{ .mountPath }}
               readOnly: true
             {{- end }}
+            {{- if $cache.dir }}
+            - name: photo-cache
+              mountPath: {{ $cache.dir }}
+            {{- end }}
       volumes:
         - name: config
           secret:
@@ -68,6 +87,11 @@ spec:
         {{- range .Values.photoVolumes }}
         - name: {{ .name }}
           {{- toYaml .volume | nindent 10 }}
+        {{- end }}
+        {{- if $cache.dir }}
+        - name: photo-cache
+          emptyDir:
+            sizeLimit: {{ div (mul (int $cache.sizeMB) 6) 5 }}Mi
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

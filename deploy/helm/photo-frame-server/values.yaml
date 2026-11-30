@@ -20,6 +20,18 @@ config:
 #         path: /volume1/photos/family
 photoVolumes: []
 
+# A scratch cache of finished photos, on an emptyDir volume: it lives as long
+# as the pod and starts empty after a restart, which only costs a few extra
+# downloads. The chart mounts it at `dir` and passes -photo-cache-dir and
+# -photo-cache-max-mb, overriding the config file. Leave `dir` blank for no
+# cache volume (a photo_cache_dir in your config then applies, if it's
+# writable).
+photoCache:
+  dir: /var/cache/photo-frame-server
+  # The server keeps the cache under this; the volume's limit is 20% higher
+  # to leave room for files being written.
+  sizeMB: 500
+
 service:
   type: ClusterIP
   port: 8080
