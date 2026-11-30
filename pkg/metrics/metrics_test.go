@@ -34,3 +34,12 @@ func TestInitFrameCreatesPhotoErrorSeries(t *testing.T) {
 		t.Errorf("series = %d, want 4", n)
 	}
 }
+
+func TestInitFrameCreatesPhotoCacheSeries(t *testing.T) {
+	InitFrame("init-test")
+	for _, result := range []string{"hit_prefetch", "hit_disk", "miss"} {
+		if v := testutil.ToFloat64(PhotoCache.WithLabelValues("init-test", result)); v != 0 {
+			t.Errorf("result %s = %v, want 0", result, v)
+		}
+	}
+}

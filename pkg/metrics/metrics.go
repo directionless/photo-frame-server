@@ -49,8 +49,23 @@ var PhotoErrors = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Help: "Photo failures, by frame and stage (list, read, decode or budget).",
 }, []string{"frame", "stage"})
 
+// Photo cache results.
+const (
+	CacheHitPrefetch = "hit_prefetch" // the photo prepared ahead of the request
+	CacheHitDisk     = "hit_disk"     // a finished image from the disk cache
+	CacheMiss        = "miss"         // drawn from the source
+)
+
+var cacheResults = []string{CacheHitPrefetch, CacheHitDisk, CacheMiss}
+
+// PhotoCache counts where each photo shown came from, by frame and result.
+var PhotoCache = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "photo_frame_server_photo_cache_total",
+	Help: "Photo cache lookups, by frame and result (hit_prefetch, hit_disk or miss).",
+}, []string{"frame", "result"})
+
 func init() {
-	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors)
+	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache)
 }
 
 // Activity records that an activity just succeeded. It panics on a name not
@@ -62,12 +77,15 @@ func Activity(name string) {
 	lastActivity.WithLabelValues(name).SetToCurrentTime()
 }
 
-// InitFrame creates the wake counters for a frame so rate() works from the
-// start.
+// InitFrame creates a frame's wake, photo error and photo cache counters so
+// rate() works from the start.
 func InitFrame(frame string) {
 	Wakes.WithLabelValues(frame, "button")
 	Wakes.WithLabelValues(frame, "timer")
 	for _, stage := range photoStages {
 		PhotoErrors.WithLabelValues(frame, stage)
+	}
+	for _, result := range cacheResults {
+		PhotoCache.WithLabelValues(frame, result)
 	}
 }

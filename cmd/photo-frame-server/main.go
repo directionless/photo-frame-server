@@ -159,13 +159,23 @@ func (ps *photoSources) source(e config.PhotoSource, label string) photos.Source
 	return f
 }
 
-// newMux builds the HTTP routes for a loaded config. Frames that share a
-// photo folder or the same calendar URLs share its listing or fetch cache.
-func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
+// newFrames builds the frames of a loaded config, and their tokens. Frames
+// that share a photo folder or the same calendar URLs share its listing or
+// fetch cache, and all frames share one photo cache if photo_cache_dir is set
+// and usable; if it is set but unusable, they run without one.
+func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Frame, map[string]string, error) {
 	frames := map[string]*screens.Frame{}
 	tokens := map[string]string{}
 	psrc := photoSources{client: client}
 	sources := map[string]*calendar.Source{}
+	var cache *photos.Cache
+	if cfg.PhotoCacheDir != "" {
+		var err error
+		cache, err = photos.OpenCache(cfg.PhotoCacheDir, int64(cfg.PhotoCacheMaxMB)<<20)
+		if err != nil {
+			slog.Warn("photo cache unusable; running without it", "dir", cfg.PhotoCacheDir, "err", err)
+		}
+	}
 
 	names := make([]string, 0, len(cfg.Frames))
 	for n := range cfg.Frames {
@@ -176,7 +186,7 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 		fc := cfg.Frames[name]
 		dev, ok := device.Lookup(fc.Device)
 		if !ok {
-			return nil, fmt.Errorf("frame %s: unknown device %q", name, fc.Device)
+			return nil, nil, fmt.Errorf("frame %s: unknown device %q", name, fc.Device)
 		}
 		var srcs []photos.Source
 		for i, ps := range fc.Photos {
@@ -197,9 +207,19 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 			Photos:   photos.NewPool(srcs...),
 			Calendar: src,
 			Loc:      fc.Location(),
+			Cache:    cache,
 		}
 		tokens[name] = fc.Token
 		metrics.InitFrame(name)
+	}
+	return frames, tokens, nil
+}
+
+// newMux builds the HTTP routes for a loaded config.
+func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
+	frames, tokens, err := newFrames(cfg, client)
+	if err != nil {
+		return nil, err
 	}
 
 	mux := http.NewServeMux()

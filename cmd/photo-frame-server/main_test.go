@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -255,5 +256,56 @@ func TestPhotoSourcesICloudShared(t *testing.T) {
 func TestMuxICloudSources(t *testing.T) {
 	if _, err := newMux(iCloudConfig(t), http.DefaultClient); err != nil {
 		t.Fatalf("icloud entries rejected: %v", err)
+	}
+}
+
+func TestPhotoCacheShared(t *testing.T) {
+	cfg := iCloudConfig(t)
+	cfg.PhotoCacheDir = filepath.Join(t.TempDir(), "cache")
+	frames, _, err := newFrames(cfg, http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frames["a"].Cache == nil || frames["a"].Cache != frames["b"].Cache {
+		t.Errorf("caches a=%p b=%p, want one shared cache", frames["a"].Cache, frames["b"].Cache)
+	}
+	if _, err := os.Stat(cfg.PhotoCacheDir); err != nil {
+		t.Errorf("cache dir not created: %v", err)
+	}
+}
+
+func TestPhotoCacheUnusable(t *testing.T) {
+	cfg, err := config.Load(writeConfig(t, false, "America/New_York"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.PhotoCacheDir = filepath.Join(file, "cache") // MkdirAll fails, even as root
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(newLogger(&logs, false))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	frames, _, err := newFrames(cfg, http.DefaultClient)
+	if err != nil {
+		t.Fatalf("unusable cache dir stopped start-up: %v", err)
+	}
+	if frames["x"].Cache != nil {
+		t.Error("frame has a cache despite the unusable dir")
+	}
+	if l := logs.String(); !strings.Contains(l, "level=WARN") || !strings.Contains(l, "photo cache") {
+		t.Errorf("no warning logged:\n%s", l)
+	}
+	mux, err := newMux(cfg, http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	if code, _ := fetch(t, srv, "/frame/x", map[string]string{"Authorization": "Bearer tok"}); code != 200 {
+		t.Errorf("frame fetch without a cache: %d", code)
 	}
 }

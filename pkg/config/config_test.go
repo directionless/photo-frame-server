@@ -108,6 +108,13 @@ func TestLoadErrors(t *testing.T) {
 	}
 }
 
+func TestLoadNegativeCacheSize(t *testing.T) {
+	_, err := Load(write(t, "photo_cache_max_mb: -1\n"+good))
+	if err == nil || !strings.Contains(err.Error(), "photo_cache_max_mb") {
+		t.Errorf("negative photo_cache_max_mb: err = %v", err)
+	}
+}
+
 func TestLoadNoFrames(t *testing.T) {
 	if _, err := Load(write(t, "listen: \":9000\"\n")); err == nil {
 		t.Error("Load with no frames ok, want error")

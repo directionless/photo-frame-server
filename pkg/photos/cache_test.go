@@ -1,0 +1,224 @@
+package photos
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func testKey(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+func openTestCache(t *testing.T, dir string, maxBytes int64) *Cache {
+	t.Helper()
+	c, err := OpenCache(dir, maxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// stepClock makes the cache's recency order deterministic: each reading is a
+// second after the last, starting now (files' real mtimes stay comparable).
+func stepClock(c *Cache) {
+	t := time.Now()
+	c.now = func() time.Time {
+		t = t.Add(time.Second)
+		return t
+	}
+}
+
+func TestCachePutGet(t *testing.T) {
+	dir := t.TempDir()
+	c := openTestCache(t, dir, 1<<20)
+	k := testKey("a")
+	c.Put(k, []byte("jpeg bytes"), "image/jpeg")
+	body, ct, ok := c.Get(k)
+	if !ok || string(body) != "jpeg bytes" || ct != "image/jpeg" {
+		t.Fatalf("Get = %q, %q, %v", body, ct, ok)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, k[:2], k))
+	if err != nil {
+		t.Fatalf("entry not at <dir>/<key[:2]>/<key>: %v", err)
+	}
+	if string(b) != "image/jpeg\njpeg bytes" {
+		t.Errorf("file = %q", b)
+	}
+	if _, _, ok := c.Get(testKey("other")); ok {
+		t.Error("unknown key hit")
+	}
+}
+
+func TestCacheReopen(t *testing.T) {
+	dir := t.TempDir()
+	k := testKey("a")
+	openTestCache(t, dir, 1<<20).Put(k, []byte("body"), "image/jpeg")
+	c := openTestCache(t, dir, 1<<20)
+	if body, ct, ok := c.Get(k); !ok || string(body) != "body" || ct != "image/jpeg" {
+		t.Fatalf("after reopen Get = %q, %q, %v", body, ct, ok)
+	}
+	if c.total != int64(len("image/jpeg\nbody")) {
+		t.Errorf("total = %d", c.total)
+	}
+}
+
+func TestCacheReopenRemovesTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	k := testKey("a")
+	openTestCache(t, dir, 1<<20).Put(k, []byte("body"), "image/jpeg")
+	stray := filepath.Join(dir, k[:2], ".tmp-crashed")
+	if err := os.WriteFile(stray, []byte("half"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := openTestCache(t, dir, 1<<20)
+	if _, err := os.Stat(stray); !os.IsNotExist(err) {
+		t.Errorf("temp file left behind: %v", err)
+	}
+	if len(c.index) != 1 {
+		t.Errorf("index = %v", c.index)
+	}
+}
+
+func TestCacheEvictsLeastRecentlyUsed(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), 100)
+	size := int64(len("image/jpeg\n") + len(body))
+	dir := t.TempDir()
+	c := openTestCache(t, dir, 3*size)
+	stepClock(c)
+	a, b, cc, d := testKey("a"), testKey("b"), testKey("c"), testKey("d")
+	c.Put(a, body, "image/jpeg")
+	c.Put(b, body, "image/jpeg")
+	c.Put(cc, body, "image/jpeg")
+	if _, _, ok := c.Get(a); !ok { // a is now the most recently used of the three
+		t.Fatal("a missing before eviction")
+	}
+	c.Put(d, body, "image/jpeg")
+	// 4 entries is over the cap; under 90% of it leaves 2: d and a.
+	for k, want := range map[string]bool{a: true, b: false, cc: false, d: true} {
+		if _, _, ok := c.Get(k); ok != want {
+			t.Errorf("%s present = %v, want %v", k[:6], ok, want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, k[:2], k)); (err == nil) != want {
+			t.Errorf("%s file present = %v, want %v", k[:6], err == nil, want)
+		}
+	}
+	if c.total != 2*size {
+		t.Errorf("total = %d, want %d", c.total, 2*size)
+	}
+}
+
+func TestCacheReopenKeepsRecency(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), 100)
+	size := int64(len("image/jpeg\n") + len(body))
+	dir := t.TempDir()
+	c := openTestCache(t, dir, 3*size)
+	stepClock(c)
+	a, b, cc, d := testKey("a"), testKey("b"), testKey("c"), testKey("d")
+	c.Put(a, body, "image/jpeg")
+	c.Put(b, body, "image/jpeg")
+	c.Put(cc, body, "image/jpeg")
+	c.Get(a) // touches a's mtime
+
+	c = openTestCache(t, dir, 3*size)
+	c.Put(d, body, "image/jpeg")
+	if _, _, ok := c.Get(a); !ok {
+		t.Error("a, the most recently used before the restart, was evicted")
+	}
+	if _, _, ok := c.Get(b); ok {
+		t.Error("b, the least recently used, survived")
+	}
+}
+
+func TestCacheCorruptFile(t *testing.T) {
+	dir := t.TempDir()
+	c := openTestCache(t, dir, 1<<20)
+	k := testKey("a")
+	c.Put(k, []byte("body"), "image/jpeg")
+	p := filepath.Join(dir, k[:2], k)
+	if err := os.WriteFile(p, []byte("no newline here"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := c.Get(k); ok {
+		t.Error("corrupt file hit")
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Errorf("corrupt file not removed: %v", err)
+	}
+	if len(c.index) != 0 || c.total != 0 {
+		t.Errorf("index %v, total %d after removing the corrupt file", c.index, c.total)
+	}
+}
+
+func TestCacheFileDeletedBehindIndex(t *testing.T) {
+	dir := t.TempDir()
+	c := openTestCache(t, dir, 1<<20)
+	k := testKey("a")
+	c.Put(k, []byte("body"), "image/jpeg")
+	if err := os.Remove(filepath.Join(dir, k[:2], k)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := c.Get(k); ok {
+		t.Error("deleted file hit")
+	}
+	if len(c.index) != 0 || c.total != 0 {
+		t.Errorf("index %v, total %d after a vanished file", c.index, c.total)
+	}
+	c.Put(k, []byte("again"), "image/jpeg")
+	if body, _, ok := c.Get(k); !ok || string(body) != "again" {
+		t.Errorf("re-put Get = %q, %v", body, ok)
+	}
+	if c.total != int64(len("image/jpeg\nagain")) {
+		t.Errorf("total = %d", c.total)
+	}
+}
+
+func TestCachePutReplaces(t *testing.T) {
+	c := openTestCache(t, t.TempDir(), 1<<20)
+	k := testKey("a")
+	c.Put(k, []byte("one"), "image/jpeg")
+	c.Put(k, []byte("three"), "image/bmp")
+	if body, ct, ok := c.Get(k); !ok || string(body) != "three" || ct != "image/bmp" {
+		t.Errorf("Get = %q, %q, %v", body, ct, ok)
+	}
+	if c.total != int64(len("image/bmp\nthree")) {
+		t.Errorf("total = %d", c.total)
+	}
+}
+
+func TestCacheRejectsBadKeys(t *testing.T) {
+	dir := t.TempDir()
+	c := openTestCache(t, dir, 1<<20)
+	for _, k := range []string{"", "a", "../escape", "AB/CD", "zz" + testKey("a")} {
+		c.Put(k, []byte("body"), "image/jpeg")
+		if _, _, ok := c.Get(k); ok {
+			t.Errorf("key %q stored", k)
+		}
+	}
+	if len(c.index) != 0 {
+		t.Errorf("index = %v", c.index)
+	}
+}
+
+func TestOpenCacheUnusableDir(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := OpenCache(filepath.Join(file, "cache"), 1<<20); err == nil || c != nil {
+		t.Errorf("OpenCache under a file = %v, %v; want an error", c, err)
+	}
+}
+
+func TestNilCache(t *testing.T) {
+	var c *Cache
+	c.Put(testKey("a"), []byte("body"), "image/jpeg")
+	if _, _, ok := c.Get(testKey("a")); ok {
+		t.Error("nil cache hit")
+	}
+}

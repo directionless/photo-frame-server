@@ -33,8 +33,8 @@ type Config struct {
 	Emulator bool             `yaml:"emulator"`
 	Frames   map[string]Frame `yaml:"frames"`
 
-	// PhotoCacheDir holds downloaded remote photos; empty means a temporary
-	// directory.
+	// PhotoCacheDir holds finished images, shared by all frames; empty
+	// means no cache.
 	PhotoCacheDir string `yaml:"photo_cache_dir"`
 	// PhotoCacheMaxMB bounds that cache. 0 means 500 after Load.
 	PhotoCacheMaxMB int `yaml:"photo_cache_max_mb"`
@@ -114,6 +114,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Listen == "" {
 		c.Listen = ":8080"
+	}
+	if c.PhotoCacheMaxMB < 0 {
+		return nil, fmt.Errorf("config %s: photo_cache_max_mb must not be negative", path)
 	}
 	if c.PhotoCacheMaxMB == 0 {
 		c.PhotoCacheMaxMB = DefaultPhotoCacheMaxMB

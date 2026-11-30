@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"image"
@@ -32,6 +34,7 @@ type Frame struct {
 	Photos   *photos.Pool     // its folders are shared between frames with the same path
 	Calendar *calendar.Source // nil if no calendars; shared per identical URL list
 	Loc      *time.Location
+	Cache    *photos.Cache // finished photos, shared by all frames; nil for none
 }
 
 // Output is a rendered screen.
@@ -81,20 +84,19 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 		if i == maxTries || ctx.Err() != nil {
 			break
 		}
-		img, stage, err := preparePhoto(ctx, p, size)
+		out, res, err := f.photoOutput(ctx, p, size)
+		if res != cacheNone {
+			metrics.PhotoCache.WithLabelValues(f.Name, string(res)).Inc()
+		}
 		if err != nil {
-			if ctx.Err() == nil { // otherwise the budget ran out, counted below
+			// After the budget ran out, the failure is counted once below.
+			if stage := errorStage(err); stage != "" && ctx.Err() == nil {
 				metrics.PhotoErrors.WithLabelValues(f.Name, stage).Inc()
 			}
 			slog.Warn("skipping photo", "frame", f.Name, "source", p.Source.String(), "photo", p.Name, "err", err)
 			continue
 		}
-		var buf bytes.Buffer
-		if err := photos.EncodeJPEG(&buf, img); err != nil {
-			slog.Warn("encoding photo failed", "frame", f.Name, "source", p.Source.String(), "photo", p.Name, "err", err)
-			continue
-		}
-		return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, st
+		return out, st
 	}
 	if ctx.Err() != nil {
 		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageBudget).Inc()
@@ -105,22 +107,90 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 	return bmpOutput(render.ToNative(msg), hashOf([]byte("no photos:"+where+fmt.Sprint(size)))), st
 }
 
+// renderVersion is part of every cache key. Bump it whenever a change alters
+// how a photo is drawn, so images drawn the old way aren't reused.
+const renderVersion = 1
+
+// cacheKey names p drawn at size with the frame's render options (the
+// per-frame settings that change the drawn image; none yet). Frames with the
+// same size and options share entries, and so does the same photo reached
+// through two sources.
+func cacheKey(p photos.Photo, size image.Point, options string) string {
+	s := sha256.Sum256(fmt.Appendf(nil, "%d|%s|%dx%d|%s", renderVersion, p.Fingerprint, size.X, size.Y, options))
+	return hex.EncodeToString(s[:])
+}
+
+// cacheResult says where photoOutput found its image, as a metrics.PhotoCache
+// result; cacheNone when the frame has no cache.
+type cacheResult string
+
+const (
+	cacheNone        cacheResult = ""
+	cacheHitPrefetch cacheResult = metrics.CacheHitPrefetch // the frame's prefetched photo
+	cacheHitDisk     cacheResult = metrics.CacheHitDisk
+	cacheMiss        cacheResult = metrics.CacheMiss
+)
+
+// stageError is a photo failure at a metrics.PhotoErrors stage.
+type stageError struct {
+	stage string
+	err   error
+}
+
+func (e *stageError) Error() string { return e.err.Error() }
+func (e *stageError) Unwrap() error { return e.err }
+
+// errorStage is the metrics.PhotoErrors stage err failed at, or "" for a
+// failure that isn't counted.
+func errorStage(err error) string {
+	if se, ok := errors.AsType[*stageError](err); ok {
+		return se.stage
+	}
+	return ""
+}
+
+// photoOutput is p drawn at size, ready to send: from the frame's cache, or
+// opened, prepared and encoded, then stored in the cache. It counts no
+// metrics, so a request and a prefetch can each count their own; the result
+// says where the image came from, and errorStage(err) at which stage it failed.
+func (f *Frame) photoOutput(ctx context.Context, p photos.Photo, size image.Point) (Output, cacheResult, error) {
+	var key string
+	res := cacheNone
+	if f.Cache != nil {
+		key = cacheKey(p, size, "")
+		if body, ct, ok := f.Cache.Get(key); ok {
+			return Output{Body: body, ContentType: ct, Content: hashOf(body)}, cacheHitDisk, nil
+		}
+		res = cacheMiss
+	}
+	img, err := preparePhoto(ctx, p, size)
+	if err != nil {
+		return Output{}, res, err
+	}
+	var buf bytes.Buffer
+	if err := photos.EncodeJPEG(&buf, img); err != nil {
+		return Output{}, res, fmt.Errorf("encoding: %w", err)
+	}
+	f.Cache.Put(key, buf.Bytes(), "image/jpeg")
+	return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, res, nil
+}
+
 // preparePhoto opens p from its source and prepares it, closing it before
-// returning. On error, stage says which step failed.
-func preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (img image.Image, stage string, err error) {
+// returning. Its errors are *stageError.
+func preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (image.Image, error) {
 	ctx, cancel := context.WithTimeout(ctx, openLimit)
 	defer cancel()
 	r, err := p.Source.Open(ctx, p)
 	if err != nil {
-		return nil, metrics.StageRead, err
+		return nil, &stageError{metrics.StageRead, err}
 	}
 	defer r.Close()
 	metrics.Activity(metrics.PhotoFetch)
-	img, err = photos.Prepare(r, size)
+	img, err := photos.Prepare(r, size)
 	if err != nil {
-		return nil, metrics.StageDecode, err
+		return nil, &stageError{metrics.StageDecode, err}
 	}
-	return img, "", nil
+	return img, nil
 }
 
 func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time, size image.Point, portrait bool) Output {

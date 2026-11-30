@@ -7,8 +7,10 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -390,5 +392,159 @@ func TestRenderPhotoListError(t *testing.T) {
 	_, d := renderFake(t, src)
 	if d["list"] != 1 {
 		t.Errorf("counts = %v, want list 1", d)
+	}
+}
+
+func cacheCount(frame, result string) float64 {
+	return testutil.ToFloat64(metrics.PhotoCache.WithLabelValues(frame, result))
+}
+
+// countingSource serves one JPEG for every photo and counts its opens.
+type countingSource struct {
+	list  []photos.Photo
+	body  []byte
+	opens atomic.Int32
+}
+
+func (*countingSource) String() string { return "counting" }
+func (s *countingSource) List(context.Context) ([]photos.Photo, error) {
+	return s.list, nil
+}
+func (s *countingSource) Open(context.Context, photos.Photo) (io.ReadCloser, error) {
+	s.opens.Add(1)
+	return io.NopCloser(bytes.NewReader(s.body)), nil
+}
+
+func newCountingSource(t *testing.T, fingerprint string) *countingSource {
+	s := &countingSource{body: jpegBytes(t, 120, 90)}
+	s.list = []photos.Photo{{Source: s, Name: "a.jpg", Fingerprint: fingerprint}}
+	return s
+}
+
+func cachedFrame(t *testing.T, src photos.Source, cache *photos.Cache) *Frame {
+	t.Helper()
+	f := newFrame(t, t.TempDir(), nil)
+	f.Name = t.Name()
+	f.Photos = photos.NewPool(src)
+	f.Cache = cache
+	return f
+}
+
+func openCache(t *testing.T, dir string) *photos.Cache {
+	t.Helper()
+	c, err := photos.OpenCache(dir, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func renderAt(f *Frame, portrait bool) Output {
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), portrait)
+	return out
+}
+
+func TestRenderPhotoCacheHit(t *testing.T) {
+	src := newCountingSource(t, "a")
+	f := cachedFrame(t, src, openCache(t, t.TempDir()))
+	first := renderAt(f, false)
+	if src.opens.Load() != 1 || cacheCount(f.Name, "miss") != 1 {
+		t.Fatalf("first render: opens %d, misses %v", src.opens.Load(), cacheCount(f.Name, "miss"))
+	}
+	second := renderAt(f, false)
+	if src.opens.Load() != 1 {
+		t.Errorf("second render opened the source (%d opens)", src.opens.Load())
+	}
+	if cacheCount(f.Name, "hit_disk") != 1 {
+		t.Errorf("hit_disk = %v, want 1", cacheCount(f.Name, "hit_disk"))
+	}
+	if !bytes.Equal(first.Body, second.Body) || first.Content != second.Content || second.ContentType != "image/jpeg" {
+		t.Error("cached output differs from the rendered one")
+	}
+}
+
+func TestRenderPhotoCacheFingerprintChange(t *testing.T) {
+	cache := openCache(t, t.TempDir())
+	renderAt(cachedFrame(t, newCountingSource(t, "v1"), cache), false)
+	src := newCountingSource(t, "v2")
+	f := cachedFrame(t, src, cache)
+	renderAt(f, false)
+	if src.opens.Load() != 1 || cacheCount(f.Name, "hit_disk") != 0 {
+		t.Errorf("changed fingerprint: opens %d, hits %v; want a miss", src.opens.Load(), cacheCount(f.Name, "hit_disk"))
+	}
+}
+
+func TestRenderPhotoNoCacheCountsNothing(t *testing.T) {
+	f := cachedFrame(t, newCountingSource(t, "a"), nil)
+	renderAt(f, false)
+	for _, r := range []string{"miss", "hit_disk", "hit_prefetch"} {
+		if v := cacheCount(f.Name, r); v != 0 {
+			t.Errorf("%s = %v without a cache", r, v)
+		}
+	}
+}
+
+// Frames of different sizes, and one frame in both orientations, share a
+// source and a cache but each get an entry of their own size.
+func TestRenderPhotoCacheSizes(t *testing.T) {
+	dir := t.TempDir()
+	cache := openCache(t, dir)
+	src := newCountingSource(t, "a")
+	big := cachedFrame(t, src, cache)
+	small := cachedFrame(t, src, cache)
+	small.Device.Size = image.Pt(400, 300)
+	cases := []struct {
+		f        *Frame
+		portrait bool
+		w, h     int
+	}{
+		{big, false, 800, 480},
+		{big, true, 480, 800},
+		{small, false, 400, 300},
+	}
+	for round := range 2 {
+		for _, c := range cases {
+			out := renderAt(c.f, c.portrait)
+			if b := decodeJPEG(t, out.Body).Bounds(); b.Dx() != c.w || b.Dy() != c.h {
+				t.Errorf("round %d: %dx%d frame got %v", round, c.w, c.h, b)
+			}
+		}
+	}
+	if n := src.opens.Load(); n != 3 {
+		t.Errorf("opens = %d, want one per size", n)
+	}
+	var entries int
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			entries++
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries != 3 {
+		t.Errorf("cache holds %d entries, want 3", entries)
+	}
+}
+
+func TestCacheKey(t *testing.T) {
+	p := photos.Photo{Name: "a.jpg", Fingerprint: "fp"}
+	k := cacheKey(p, image.Pt(800, 480), "")
+	if len(k) != 64 {
+		t.Errorf("key %q is not hex SHA-256", k)
+	}
+	same := photos.Photo{Name: "elsewhere/a.jpg", Fingerprint: "fp"}
+	if cacheKey(same, image.Pt(800, 480), "") != k {
+		t.Error("same fingerprint through another name gave another key")
+	}
+	for name, other := range map[string]string{
+		"fingerprint": cacheKey(photos.Photo{Fingerprint: "fp2"}, image.Pt(800, 480), ""),
+		"orientation": cacheKey(p, image.Pt(480, 800), ""),
+		"options":     cacheKey(p, image.Pt(800, 480), "chyron"),
+	} {
+		if other == k {
+			t.Errorf("%s change kept the key", name)
+		}
 	}
 }

@@ -3,8 +3,8 @@
 # This file holds secrets (calendar URLs, frame tokens). Keep the real one out
 # of git: in Kubernetes, mount it from a Secret. This example uses placeholders.
 
-# Where downloaded remote (icloud) photos are cached, and the most it may use.
-# Empty means a temporary directory; the default size is 500 MB.
+# A directory, shared by all frames, that keeps finished images, and the most
+# it may use. Unset means no disk cache; the default size is 500 MB.
 # photo_cache_dir: /var/cache/photo-frame-server
 # photo_cache_max_mb: 500
 
