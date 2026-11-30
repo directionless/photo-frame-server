@@ -39,7 +39,8 @@ frames:
     token: tok
     timezone: %s
     photo_schedule: ["0 * *"]
-    photos: %s
+    photos:
+      - directory: %s
 `, emulator, timezone, photos)
 	p := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
@@ -179,5 +180,24 @@ func TestVersionFlag(t *testing.T) {
 	run([]string{"-h"}, &out, &errOut)
 	if !strings.Contains(errOut.String(), "photo-frame-server dev") {
 		t.Errorf("usage lacks the version:\n%s", errOut.String())
+	}
+}
+
+func TestPhotoSourcesShared(t *testing.T) {
+	var ps photoSources
+	a, err := ps.source(config.PhotoSource{Directory: "/p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := ps.source(config.PhotoSource{Directory: "/p"})
+	c, _ := ps.source(config.PhotoSource{Directory: "/q"})
+	if a != b {
+		t.Error("same directory gave different sources")
+	}
+	if a == c {
+		t.Error("different directories shared a source")
+	}
+	if _, err := ps.source(config.PhotoSource{ICloud: "https://www.icloud.com/sharedalbum/#SECRETTOKEN"}); err == nil || strings.Contains(err.Error(), "SECRETTOKEN") {
+		t.Errorf("icloud error = %v", err)
 	}
 }

@@ -39,7 +39,10 @@ frames:
     token: t
     timezone: America/New_York
     photo_schedule: ["0 * *"]
-    photos: /p
+    photos:
+      - directory: /p
+      - directory: /q
+      - icloud: "https://www.icloud.com/sharedalbum/#B0aGWZuqDGy2Jn"
 `
 
 func TestLoadDefaults(t *testing.T) {
@@ -53,6 +56,16 @@ func TestLoadDefaults(t *testing.T) {
 	if len(c.Frames["den"].Calendars) != 0 {
 		t.Error("calendars should be empty")
 	}
+	if c.PhotoCacheMaxMB != 500 {
+		t.Errorf("PhotoCacheMaxMB default = %d", c.PhotoCacheMaxMB)
+	}
+	ph := c.Frames["den"].Photos
+	if len(ph) != 3 || ph[0].Directory != "/p" || ph[1].Directory != "/q" {
+		t.Fatalf("Photos = %+v", ph)
+	}
+	if got := ph[2].ICloudToken(); got != "B0aGWZuqDGy2Jn" {
+		t.Errorf("ICloudToken = %q", got)
+	}
 }
 
 func TestLoadErrors(t *testing.T) {
@@ -61,7 +74,12 @@ func TestLoadErrors(t *testing.T) {
 	}{
 		{"type", "type: esp32-photoframe", "type: kindle", "type"},
 		{"device", "device: reterminal-e1002", "device: toaster", "device"},
-		{"photos", "photos: /p", "photos: \"\"", "photos"},
+		{"photos", "photos:\n      - directory: /p\n      - directory: /q\n      - icloud: \"https://www.icloud.com/sharedalbum/#B0aGWZuqDGy2Jn\"\n", "photos: []\n", "photos"},
+		{"neither key", "- directory: /q", "- {}", "photos[1]"},
+		{"both keys", "- directory: /q", "- {directory: /q, icloud: x}", "photos[1]"},
+		{"icloud host", "www.icloud.com", "example.com", "photos[2]"},
+		{"icloud no hash", "sharedalbum/#B0aGWZuqDGy2Jn", "sharedalbum/B0aGWZuqDGy2Jn", "photos[2]"},
+		{"icloud bad token", "B0aGWZuqDGy2Jn", "B0aGW/ZuqDGy2Jn", "photos[2]"},
 		{"no timezone", "timezone: America/New_York", "", "timezone"},
 		{"bad timezone", "timezone: America/New_York", "timezone: Mars/Olympus", "timezone"},
 		{"too many rules", `photo_schedule: ["0 * *"]`, `photo_schedule: ["0 * *","1 * *","2 * *","3 * *","4 * *","5 * *","6 * *"]`, "photo_schedule"},
@@ -69,7 +87,7 @@ func TestLoadErrors(t *testing.T) {
 		{"no rules", `photo_schedule: ["0 * *"]`, "", "photo_schedule"},
 		{"no token", "token: t", "", "token"},
 		{"frame name", "  den:", "  Living Room:", "Living Room"},
-		{"unknown field", "photos: /p", "photos: /p\n    colour: blue", "colour"},
+		{"unknown field", "- directory: /p", "- directory: /p\n        colour: blue", "colour"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -82,6 +100,9 @@ func TestLoadErrors(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), c.wantInErr) {
 				t.Errorf("error %q does not mention %q", err, c.wantInErr)
+			}
+			if strings.Contains(err.Error(), "ZuqDGy2Jn") {
+				t.Errorf("error leaks the iCloud token: %q", err)
 			}
 		})
 	}

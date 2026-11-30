@@ -44,8 +44,17 @@ real one out of git. See [config.example.yaml](config.example.yaml).
 - `photo_schedule`: when the photo changes, in the firmware's cron syntax
   (`minute hour day-of-week`), up to 6 rules. `["0 * *"]` is hourly,
   `["0 7 *"]` daily at 7:00, `["0 7-22 *"]` hourly during the day.
-- `photos`: a folder of JPEG and PNG files, subfolders included. HEIC is not
-  supported; convert when syncing.
+- `photos`: a list of sources, pooled and shuffled together. Each entry has
+  exactly one of:
+  - `directory`: a folder of JPEG and PNG files, subfolders included. HEIC is
+    not supported; convert when syncing.
+  - `icloud`: a public iCloud shared-album link
+    (`https://www.icloud.com/sharedalbum/#<token>`). Treat it as a secret,
+    like the calendar URLs. iPhone HEIC photos in an iCloud album arrive as
+    JPEG.
+- `photo_cache_dir` and `photo_cache_max_mb` (top level): where downloaded
+  remote photos are cached (default a temporary directory) and the most
+  space they may use (default 500).
 - `calendars`: Google Calendar "Secret address in iCal format" URLs (calendar
   settings → Integrate calendar).
 

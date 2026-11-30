@@ -125,12 +125,34 @@ func handler(cfg *config.Config, client *http.Client, logger *slog.Logger, debug
 	return debuglog.Wrap(mux, logger), nil
 }
 
+// photoSources makes one photos.Source per distinct config entry (type and
+// value), so frames listing the same entry share its listing and cache.
+type photoSources struct {
+	folders map[string]*photos.Folder
+}
+
+func (ps *photoSources) source(e config.PhotoSource) (photos.Source, error) {
+	if e.ICloud != "" {
+		// Never include the link: it is a secret.
+		return nil, errors.New("icloud sources are not supported yet")
+	}
+	if ps.folders == nil {
+		ps.folders = map[string]*photos.Folder{}
+	}
+	f := ps.folders[e.Directory]
+	if f == nil {
+		f = photos.NewFolder(e.Directory)
+		ps.folders[e.Directory] = f
+	}
+	return f, nil
+}
+
 // newMux builds the HTTP routes for a loaded config. Frames that share a
 // photo folder or the same calendar URLs share its listing or fetch cache.
 func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 	frames := map[string]*screens.Frame{}
 	tokens := map[string]string{}
-	folders := map[string]*photos.Folder{}
+	var psrc photoSources
 	sources := map[string]*calendar.Source{}
 
 	names := make([]string, 0, len(cfg.Frames))
@@ -144,10 +166,13 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 		if !ok {
 			return nil, fmt.Errorf("frame %s: unknown device %q", name, fc.Device)
 		}
-		folder := folders[fc.Photos]
-		if folder == nil {
-			folder = photos.NewFolder(fc.Photos)
-			folders[fc.Photos] = folder
+		var srcs []photos.Source
+		for i, ps := range fc.Photos {
+			src, err := psrc.source(ps)
+			if err != nil {
+				return nil, fmt.Errorf("frames.%s.photos[%d]: %w", name, i, err)
+			}
+			srcs = append(srcs, src)
 		}
 		var src *calendar.Source
 		if len(fc.Calendars) > 0 {
@@ -161,7 +186,7 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 			Name:     name,
 			Device:   dev,
 			Want:     mode.Want{Timezone: fc.POSIXTimezone(), PhotoSchedule: fc.PhotoSchedule, Loc: fc.Location()},
-			Photos:   photos.NewPool(folder),
+			Photos:   photos.NewPool(srcs...),
 			Calendar: src,
 			Loc:      fc.Location(),
 		}

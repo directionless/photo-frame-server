@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -31,17 +32,63 @@ type Config struct {
 	Listen   string           `yaml:"listen"`
 	Emulator bool             `yaml:"emulator"`
 	Frames   map[string]Frame `yaml:"frames"`
+
+	// PhotoCacheDir holds downloaded remote photos; empty means a temporary
+	// directory.
+	PhotoCacheDir string `yaml:"photo_cache_dir"`
+	// PhotoCacheMaxMB bounds that cache. 0 means 500 after Load.
+	PhotoCacheMaxMB int `yaml:"photo_cache_max_mb"`
+}
+
+// DefaultPhotoCacheMaxMB is the photo cache size when none is configured.
+const DefaultPhotoCacheMaxMB = 500
+
+const iCloudPrefix = "https://www.icloud.com/sharedalbum/#"
+
+var iCloudToken = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// PhotoSource is one entry of a frame's photos list: exactly one of
+// Directory or ICloud is set.
+type PhotoSource struct {
+	Directory string `yaml:"directory"`
+	ICloud    string `yaml:"icloud"`
+
+	token string // set by validation
+}
+
+// ICloudToken is the part of the iCloud link after "#". It is a secret.
+func (p PhotoSource) ICloudToken() string { return p.token }
+
+func (p *PhotoSource) validate() error {
+	switch {
+	case p.Directory == "" && p.ICloud == "":
+		return errors.New("needs a directory or an icloud link")
+	case p.Directory != "" && p.ICloud != "":
+		return errors.New("has both directory and icloud; use one entry for each")
+	case p.Directory != "":
+		return nil
+	}
+	// Never put the link or its token in an error: it is a secret.
+	tok, ok := strings.CutPrefix(p.ICloud, iCloudPrefix)
+	if !ok {
+		return fmt.Errorf("icloud must be a public shared-album link starting %s", iCloudPrefix)
+	}
+	if !iCloudToken.MatchString(tok) {
+		return errors.New("icloud link has a malformed album token after #")
+	}
+	p.token = tok
+	return nil
 }
 
 // Frame is one frame's configuration.
 type Frame struct {
-	Type          string   `yaml:"type"`
-	Device        string   `yaml:"device"`
-	Token         string   `yaml:"token"`
-	Timezone      string   `yaml:"timezone"`
-	PhotoSchedule []string `yaml:"photo_schedule"`
-	Photos        string   `yaml:"photos"`
-	Calendars     []string `yaml:"calendars"`
+	Type          string        `yaml:"type"`
+	Device        string        `yaml:"device"`
+	Token         string        `yaml:"token"`
+	Timezone      string        `yaml:"timezone"`
+	PhotoSchedule []string      `yaml:"photo_schedule"`
+	Photos        []PhotoSource `yaml:"photos"`
+	Calendars     []string      `yaml:"calendars"`
 
 	loc   *time.Location
 	posix string
@@ -67,6 +114,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Listen == "" {
 		c.Listen = ":8080"
+	}
+	if c.PhotoCacheMaxMB == 0 {
+		c.PhotoCacheMaxMB = DefaultPhotoCacheMaxMB
 	}
 	if len(c.Frames) == 0 {
 		return nil, fmt.Errorf("config %s: no frames", path)
@@ -120,8 +170,13 @@ func (f *Frame) validate(name string) error {
 	if _, err := cron.Parse(f.PhotoSchedule); err != nil {
 		return fmt.Errorf("photo_schedule: %w", err)
 	}
-	if f.Photos == "" {
-		return errors.New("photos (folder path) is required")
+	if len(f.Photos) == 0 {
+		return errors.New("photos is required: a list of directory or icloud entries")
+	}
+	for i := range f.Photos {
+		if err := f.Photos[i].validate(); err != nil {
+			return fmt.Errorf("photos[%d]: %w", i, err)
+		}
 	}
 	return nil
 }

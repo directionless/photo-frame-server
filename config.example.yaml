@@ -3,6 +3,11 @@
 # This file holds secrets (calendar URLs, frame tokens). Keep the real one out
 # of git: in Kubernetes, mount it from a Secret. This example uses placeholders.
 
+# Where downloaded remote (icloud) photos are cached, and the most it may use.
+# Empty means a temporary directory; the default size is 500 MB.
+# photo_cache_dir: /var/cache/photo-frame-server
+# photo_cache_max_mb: 500
+
 # Address to listen on.
 listen: ":8080"
 
@@ -27,8 +32,13 @@ frames:
     # When the photo changes, in the firmware's cron syntax
     # (minute hour day-of-week), up to 6 rules. Hourly:
     photo_schedule: ["0 * *"]
-    # Folder of JPEG/PNG photos (subfolders included).
-    photos: /photos/family
+    # Photo sources, pooled and shuffled together. Each entry is a
+    # "directory" (JPEG/PNG, subfolders included) or an "icloud" link.
+    photos:
+      - directory: /photos/family
+      # A public iCloud shared-album link. It is a secret, like the calendar
+      # URLs. iPhone HEIC photos in an album arrive as JPEG.
+      # - icloud: "https://www.icloud.com/sharedalbum/#REPLACE_ME"
     # Google Calendar "secret address in iCal format" URLs.
     calendars:
       - "https://calendar.google.com/calendar/ical/replace-me/private-replace-me/basic.ics"
@@ -40,6 +50,7 @@ frames:
     timezone: America/New_York
     # Daily at 07:00.
     photo_schedule: ["0 7 *"]
-    photos: /photos/art
+    photos:
+      - directory: /photos/art
     calendars:
       - "https://calendar.google.com/calendar/ical/replace-me/private-replace-me/basic.ics"
