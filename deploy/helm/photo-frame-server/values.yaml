@@ -27,6 +27,9 @@ service:
 # For example, scrape annotations if your Prometheus uses them.
 podAnnotations: {}
 
+# Go's soft memory limit; keep it below resources.limits.memory.
+goMemLimit: 200MiB
+
 resources:
   requests:
     cpu: 10m

@@ -30,6 +30,11 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["-config", "/etc/photo-frame-server/{{ .Values.config.key }}"]
+          {{- with .Values.goMemLimit }}
+          env:
+            - name: GOMEMLIMIT
+              value: {{ . | quote }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 8080

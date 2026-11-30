@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -182,46 +183,6 @@ func TestOrientation(t *testing.T) {
 	}
 }
 
-func TestLoadRotates(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, dir, "r.jpg", jpegWithOrientation(t, 40, 20, 6, binary.LittleEndian))
-	img, err := Load(filepath.Join(dir, "r.jpg"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b := img.Bounds(); b.Dx() != 20 || b.Dy() != 40 {
-		t.Errorf("loaded as %v, want 20×40", b)
-	}
-	// Orientation 6 means rotate 90° clockwise to display: the source's
-	// top-left (dark) corner ends up top-right.
-	r, _, _, _ := img.At(19, 0).RGBA()
-	r2, _, _, _ := img.At(0, 0).RGBA()
-	if r >= r2 {
-		t.Errorf("rotation direction wrong: top-right red %d, top-left red %d", r>>8, r2>>8)
-	}
-}
-
-func TestFitCovers(t *testing.T) {
-	src := image.NewRGBA(image.Rect(0, 0, 1000, 1000))
-	got := Fit(src, image.Pt(800, 480))
-	if got.Bounds() != image.Rect(0, 0, 800, 480) {
-		t.Errorf("Fit = %v", got.Bounds())
-	}
-	tall := Fit(image.NewRGBA(image.Rect(0, 0, 300, 900)), image.Pt(480, 800))
-	if tall.Bounds() != image.Rect(0, 0, 480, 800) {
-		t.Errorf("Fit portrait = %v", tall.Bounds())
-	}
-}
-
-func TestTruncatedJPEG(t *testing.T) {
-	dir := t.TempDir()
-	b := jpegWithOrientation(t, 40, 20, 1, binary.BigEndian)
-	writeFile(t, dir, "bad.jpg", b[:len(b)/2])
-	if _, err := Load(filepath.Join(dir, "bad.jpg")); err == nil {
-		t.Error("truncated JPEG loaded without error")
-	}
-}
-
 func TestEncodeJPEG(t *testing.T) {
 	var buf bytes.Buffer
 	if err := EncodeJPEG(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
@@ -229,5 +190,108 @@ func TestEncodeJPEG(t *testing.T) {
 	}
 	if _, err := jpeg.Decode(&buf); err != nil {
 		t.Errorf("output is not a JPEG: %v", err)
+	}
+}
+
+func TestPrepareLargePhotoMemory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("encodes a 24 MP JPEG")
+	}
+	dir := t.TempDir()
+	img := image.NewYCbCr(image.Rect(0, 0, 6000, 4000), image.YCbCrSubsampleRatio420)
+	for i := range img.Y {
+		img.Y[i] = uint8(i)
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "big.jpg", buf.Bytes())
+	img, buf = nil, bytes.Buffer{}
+	runtime.GC()
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	out, err := Prepare(filepath.Join(dir, "big.jpg"), image.Pt(800, 480))
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Bounds() != image.Rect(0, 0, 800, 480) {
+		t.Errorf("size %v", out.Bounds())
+	}
+	// Decoding the JPEG itself needs ~36 MB; the old pipeline needed ~270 MB.
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 100<<20 {
+		t.Errorf("Prepare allocated %d MB for a 24 MP photo, want under 100 MB", alloc>>20)
+	}
+}
+
+func TestPrepareRotates(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "r.jpg", jpegWithOrientation(t, 40, 20, 6, binary.LittleEndian))
+	img, err := Prepare(filepath.Join(dir, "r.jpg"), image.Pt(480, 800))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds() != image.Rect(0, 0, 480, 800) {
+		t.Fatalf("size %v", img.Bounds())
+	}
+	// Orientation 6: the source's dark left edge ends up at the top.
+	r1, _, _, _ := img.At(240, 5).RGBA()
+	r2, _, _, _ := img.At(240, 795).RGBA()
+	_, g1, _, _ := img.At(5, 400).RGBA()
+	_, g2, _, _ := img.At(475, 400).RGBA()
+	if r1 >= r2 {
+		t.Errorf("red top %d, bottom %d: want increasing downward", r1>>8, r2>>8)
+	}
+	if g1 <= g2 {
+		t.Errorf("green left %d, right %d: want decreasing to the right", g1>>8, g2>>8)
+	}
+}
+
+func TestPrepareRejectsHuge(t *testing.T) {
+	old := maxPixels
+	maxPixels = 100
+	defer func() { maxPixels = old }()
+	dir := t.TempDir()
+	writeFile(t, dir, "big.jpg", jpegWithOrientation(t, 40, 20, 0, nil))
+	if _, err := Prepare(filepath.Join(dir, "big.jpg"), image.Pt(800, 480)); err == nil {
+		t.Error("oversized photo accepted")
+	}
+}
+
+func TestPrepareThinImage(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "thin.jpg", jpegWithOrientation(t, 3000, 2, 0, nil))
+	img, err := Prepare(filepath.Join(dir, "thin.jpg"), image.Pt(800, 480))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds() != image.Rect(0, 0, 800, 480) {
+		t.Errorf("size %v", img.Bounds())
+	}
+}
+
+func TestPrepareCovers(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "sq.jpg", jpegWithOrientation(t, 1000, 1000, 0, nil))
+	writeFile(t, dir, "tall.jpg", jpegWithOrientation(t, 300, 900, 0, nil))
+	for name, size := range map[string]image.Point{"sq.jpg": {800, 480}, "tall.jpg": {480, 800}} {
+		img, err := Prepare(filepath.Join(dir, name), size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if img.Bounds() != (image.Rectangle{Max: size}) {
+			t.Errorf("%s: %v, want %v", name, img.Bounds(), size)
+		}
+	}
+}
+
+func TestTruncatedJPEG(t *testing.T) {
+	dir := t.TempDir()
+	b := jpegWithOrientation(t, 40, 20, 1, binary.BigEndian)
+	writeFile(t, dir, "bad.jpg", b[:len(b)/2])
+	if _, err := Prepare(filepath.Join(dir, "bad.jpg"), image.Pt(800, 480)); err == nil {
+		t.Error("truncated JPEG prepared without error")
 	}
 }

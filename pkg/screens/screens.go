@@ -69,13 +69,13 @@ func renderPhoto(f *Frame, st mode.State, size image.Point) (Output, mode.State)
 		if i == maxTries {
 			break
 		}
-		img, err := photos.Load(f.Photos.Path(name))
+		img, err := photos.Prepare(f.Photos.Path(name), size)
 		if err != nil {
 			slog.Warn("skipping photo", "frame", f.Name, "photo", name, "err", err)
 			continue
 		}
 		var buf bytes.Buffer
-		if err := photos.EncodeJPEG(&buf, photos.Fit(img, size)); err != nil {
+		if err := photos.EncodeJPEG(&buf, img); err != nil {
 			slog.Warn("encoding photo failed", "frame", f.Name, "photo", name, "err", err)
 			continue
 		}
