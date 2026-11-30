@@ -1,0 +1,159 @@
+package mode
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+var ny = func() *time.Location {
+	l, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	return l
+}()
+
+const nyPOSIX = "EST5EDT,M3.2.0,M11.1.0"
+
+func want() Want {
+	return Want{Timezone: nyPOSIX, PhotoSchedule: []string{"0 * *"}, Loc: ny}
+}
+
+func at(h, m, s int) time.Time { return time.Date(2026, 11, 29, h, m, s, 0, ny) }
+
+// settled returns s as Step would leave it after pushing its desired config.
+func settled(s State, w Want) State {
+	s.Valid = true
+	s.ConfigHash = hashPush(Desired(s, w))
+	return s
+}
+
+func pushes(t *testing.T, d Decision, want ...string) {
+	t.Helper()
+	if d.Push == nil {
+		t.Fatalf("no push, want rotate_cron %q", want)
+	}
+	if !slices.Equal(d.Push.RotateCron, want) {
+		t.Errorf("rotate_cron = %q, want %q", d.Push.RotateCron, want)
+	}
+}
+
+func TestFirstContact(t *testing.T) {
+	d := Step(State{}, Timer, at(9, 0, 3), want())
+	if d.State.Mode != Photo || !d.State.Valid {
+		t.Fatalf("state = %+v", d.State)
+	}
+	if d.Push == nil {
+		t.Fatal("no push on first contact")
+	}
+	wantPush := Push{AutoRotate: true, Timezone: nyPOSIX, RotateCron: []string{"0 * *"}}
+	if d.Push.AutoRotate != wantPush.AutoRotate || d.Push.Timezone != wantPush.Timezone || !slices.Equal(d.Push.RotateCron, wantPush.RotateCron) {
+		t.Errorf("push = %+v, want %+v", *d.Push, wantPush)
+	}
+	if d.State.Seed == 0 {
+		t.Error("seed is zero")
+	}
+	if d.State.Pos != 0 {
+		t.Errorf("pos = %d", d.State.Pos)
+	}
+	other := Step(State{}, Timer, at(9, 0, 4), want())
+	if other.State.Seed == d.State.Seed {
+		t.Error("different times gave the same seed")
+	}
+}
+
+func TestButtonCycle(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Photo, Seed: 1}, w)
+
+	d := Step(s, Button, at(14, 32, 10), w)
+	if d.State.Mode != Today || !d.State.TimeoutAt.Equal(at(14, 38, 0)) {
+		t.Fatalf("after 1st press: %+v", d.State)
+	}
+	pushes(t, d, "0 * *", "38 14 *")
+
+	d = Step(d.State, Button, at(14, 33, 20), w)
+	if d.State.Mode != Week || !d.State.TimeoutAt.Equal(at(14, 39, 0)) {
+		t.Fatalf("after 2nd press: %+v", d.State)
+	}
+	pushes(t, d, "0 * *", "39 14 *")
+
+	d = Step(d.State, Button, at(14, 34, 0), w)
+	if d.State.Mode != Photo || !d.State.TimeoutAt.IsZero() {
+		t.Fatalf("after 3rd press: %+v", d.State)
+	}
+	pushes(t, d, "0 * *")
+}
+
+func TestTimeoutReturns(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Today, TimeoutAt: at(14, 38, 0)}, w)
+	d := Step(s, Timer, at(14, 38, 4), w)
+	if d.State.Mode != Photo {
+		t.Fatalf("mode = %v", d.State.Mode)
+	}
+	pushes(t, d, "0 * *")
+}
+
+func TestTimeoutAllowsEarlyWake(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Week, TimeoutAt: at(14, 38, 0)}, w)
+	// The firmware may wake up to 5 s early.
+	if d := Step(s, Timer, at(14, 37, 56), w); d.State.Mode != Photo {
+		t.Errorf("mode = %v, want photo", d.State.Mode)
+	}
+}
+
+func TestHourlySlotDuringCalendar(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Today, TimeoutAt: at(15, 3, 0)}, w)
+	d := Step(s, Timer, at(15, 0, 20), w)
+	if d.State.Mode != Today {
+		t.Errorf("mode = %v, want today", d.State.Mode)
+	}
+	if d.Push != nil {
+		t.Errorf("push = %+v, want none", *d.Push)
+	}
+}
+
+func TestTimerInPhotoNoPush(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Photo, Seed: 5, Pos: 3}, w)
+	d := Step(s, Timer, at(16, 0, 2), w)
+	if d.State.Mode != Photo || d.State.Pos != 4 || d.State.Seed != 5 {
+		t.Errorf("state = %+v", d.State)
+	}
+	if d.Push != nil {
+		t.Errorf("push = %+v, want none", *d.Push)
+	}
+}
+
+func TestCalendarKeepsPhoto(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Photo, Seed: 9, Pos: 7}, w)
+	d := Step(s, Button, at(10, 0, 0), w)
+	d = Step(d.State, Button, at(10, 0, 30), w)
+	d = Step(d.State, Button, at(10, 1, 0), w)
+	if d.State.Mode != Photo || d.State.Pos != 7 {
+		t.Errorf("via buttons: %+v", d.State)
+	}
+	d = Step(s, Button, at(10, 0, 0), w)
+	d = Step(d.State, Timer, d.State.TimeoutAt.Add(2*time.Second), w)
+	if d.State.Mode != Photo || d.State.Pos != 7 {
+		t.Errorf("via timeout: %+v", d.State)
+	}
+}
+
+func TestConfigChangePushes(t *testing.T) {
+	daily := Want{Timezone: nyPOSIX, PhotoSchedule: []string{"0 7 *"}, Loc: ny}
+	s := settled(State{Mode: Photo, Seed: 1}, daily)
+	pushes(t, Step(s, Timer, at(8, 0, 0), want()), "0 * *")
+
+	utc := Want{Timezone: "UTC0", PhotoSchedule: []string{"0 * *"}, Loc: ny}
+	s = settled(State{Mode: Photo, Seed: 1}, utc)
+	d := Step(s, Timer, at(8, 0, 0), want())
+	if d.Push == nil || d.Push.Timezone != nyPOSIX {
+		t.Errorf("push = %+v, want timezone %q", d.Push, nyPOSIX)
+	}
+}
