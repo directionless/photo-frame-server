@@ -205,3 +205,15 @@ func TestFolderChangeReseeds(t *testing.T) {
 		t.Errorf("unchanged folder reseeded: %+v", same)
 	}
 }
+
+func TestNoteText(t *testing.T) {
+	if got := calendarNote(false, false); got != "No calendars configured" {
+		t.Errorf("no calendar: %q", got)
+	}
+	if got := calendarNote(true, false); got != "Calendar unavailable" {
+		t.Errorf("feed down: %q", got)
+	}
+	if got := calendarNote(true, true); got != "" {
+		t.Errorf("ok: %q", got)
+	}
+}

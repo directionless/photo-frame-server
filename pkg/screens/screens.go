@@ -94,14 +94,11 @@ func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time,
 	}
 	to := time.Date(y, m, d+days, 0, 0, 0, 0, f.Loc)
 	var evs []calendar.Event
-	note := ""
 	ok := false
 	if f.Calendar != nil {
 		evs, ok = f.Calendar.Events(ctx, from, to)
 	}
-	if !ok {
-		note = "Calendar unavailable"
-	}
+	note := calendarNote(f.Calendar != nil, ok)
 	v := render.CalendarView{Now: now, Events: evs, Note: note}
 	var img *image.Paletted
 	if st.Mode == mode.Week {
@@ -143,4 +140,15 @@ func reseed(seed, listHash uint32) uint32 {
 		return v
 	}
 	return 1
+}
+
+// calendarNote is the line shown under a calendar that isn't complete.
+func calendarNote(configured, ok bool) string {
+	switch {
+	case !configured:
+		return "No calendars configured"
+	case !ok:
+		return "Calendar unavailable"
+	}
+	return ""
 }
