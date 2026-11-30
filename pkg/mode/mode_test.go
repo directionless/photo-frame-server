@@ -223,3 +223,12 @@ func TestOfflineManyTicks(t *testing.T) {
 		t.Errorf("pos = %d, want 5", d.State.Pos)
 	}
 }
+
+func TestTickAndTimeoutSameWake(t *testing.T) {
+	w := want()
+	s := settled(State{Mode: Today, TimeoutAt: at(16, 0, 0), TicksThrough: at(15, 0, 0), Pos: 7}, w, at(15, 55, 0))
+	d := Step(s, Timer, at(16, 0, 5), w)
+	if d.State.Mode != Photo || d.State.Pos != 8 || d.State.Pending {
+		t.Errorf("state = %+v", d.State)
+	}
+}

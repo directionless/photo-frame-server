@@ -1,0 +1,264 @@
+package mode
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/directionless/photo-frame-server/pkg/cron"
+)
+
+// weekdays is Monday through Friday.
+const weekdays cron.Days = 1<<time.Monday | 1<<time.Tuesday | 1<<time.Wednesday | 1<<time.Thursday | 1<<time.Friday
+
+// slotWant has a 04:00 photo and a weekday 06:30–08:30 today slot.
+func slotWant() Want {
+	return Want{
+		Timezone:      nyPOSIX,
+		PhotoSchedule: []string{"0 4 *"},
+		Loc:           ny,
+		Slots:         []Slot{{Days: weekdays, From: 6*60 + 30, To: 8*60 + 30, View: Today}},
+	}
+}
+
+// mon is a time on Monday 2026-11-30 in New York.
+func mon(h, m, s int) time.Time { return time.Date(2026, 11, 30, h, m, s, 0, ny) }
+
+// fri is a time on Friday 2026-12-04 in New York.
+func fri(h, m, s int) time.Time { return time.Date(2026, 12, 4, h, m, s, 0, ny) }
+
+func TestSlotStarts(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Photo, TicksThrough: mon(4, 0, 0)}, w, mon(4, 0, 0))
+	d := Step(s, Timer, mon(6, 29, 58), w)
+	if d.State.Mode != Today || !d.State.Slot {
+		t.Fatalf("state = %+v", d.State)
+	}
+	pushes(t, d, "0 4 *", "45 6 1")
+}
+
+func TestSlotLateWake(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Photo, TicksThrough: mon(4, 0, 0)}, w, mon(4, 0, 0))
+	d := Step(s, Timer, mon(7, 10, 0), w)
+	if d.State.Mode != Today || !d.State.Slot {
+		t.Fatalf("state = %+v", d.State)
+	}
+	pushes(t, d, "0 4 *", "15 7 1")
+}
+
+func TestSlotRefreshThenEnd(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(8, 0, 0))
+	d := Step(s, Timer, mon(8, 15, 0), w)
+	if d.State.Mode != Today || !d.State.Slot {
+		t.Fatalf("at 08:15: %+v", d.State)
+	}
+	pushes(t, d, "0 4 *", "30 8 1")
+
+	d = Step(d.State, Timer, mon(8, 30, 0), w)
+	if d.State.Mode != Photo || d.State.Slot {
+		t.Fatalf("at 08:30: %+v", d.State)
+	}
+	pushes(t, d, "0 4 *", "30 6 2")
+}
+
+func TestSlotPressDismisses(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(6, 45, 0))
+	pressed := Step(s, Button, mon(7, 0, 10), w)
+	if pressed.State.Mode != Week || pressed.State.Slot {
+		t.Fatalf("after 1st press: %+v", pressed.State)
+	}
+	if !pressed.State.TimeoutAt.Equal(mon(7, 6, 0)) {
+		t.Errorf("timeout = %v, want 07:06", pressed.State.TimeoutAt)
+	}
+	if !pressed.State.DismissedUntil.Equal(mon(8, 30, 0)) {
+		t.Errorf("dismissed until = %v, want 08:30", pressed.State.DismissedUntil)
+	}
+	pushes(t, pressed, "0 4 *", "6 7 1")
+
+	d := Step(pressed.State, Button, mon(7, 1, 0), w)
+	if d.State.Mode != Photo || d.State.Slot {
+		t.Fatalf("after 2nd press: %+v", d.State)
+	}
+	pushes(t, d, "0 4 *", "30 6 2")
+
+	d = Step(pressed.State, Timer, mon(7, 6, 0), w)
+	if d.State.Mode != Photo {
+		t.Fatalf("after timeout: %+v", d.State)
+	}
+	d = Step(d.State, Timer, mon(7, 30, 0), w)
+	if d.State.Mode != Photo || d.State.Slot {
+		t.Errorf("later in the dismissed slot: %+v", d.State)
+	}
+}
+
+func TestWeekSlotOnePress(t *testing.T) {
+	w := slotWant()
+	w.Slots[0].View = Week
+	s := settled(State{Mode: Week, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(6, 30, 0))
+	d := Step(s, Button, mon(7, 0, 0), w)
+	if d.State.Mode != Photo || d.State.Slot {
+		t.Errorf("state = %+v", d.State)
+	}
+}
+
+func TestPressBeforeSlot(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Photo, TicksThrough: mon(4, 0, 0)}, w, mon(4, 0, 0))
+	d := Step(s, Button, mon(6, 28, 10), w)
+	if d.State.Mode != Today || d.State.Slot || !d.State.TimeoutAt.Equal(mon(6, 34, 0)) {
+		t.Fatalf("after press: %+v", d.State)
+	}
+	if !d.State.DismissedUntil.IsZero() {
+		t.Errorf("dismissed until = %v, want zero", d.State.DismissedUntil)
+	}
+	// 06:30 was already the next wake before the press, so nothing new is pushed.
+	if d.Push != nil {
+		t.Errorf("push = %+v, want none", *d.Push)
+	}
+	if got := Desired(d.State, w, mon(6, 28, 10)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 6 1"}) {
+		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 6 1\"]", got)
+	}
+
+	d = Step(d.State, Timer, mon(6, 30, 0), w)
+	if d.State.Mode != Today || !d.State.Slot || !d.State.TimeoutAt.IsZero() {
+		t.Errorf("at slot start: %+v", d.State)
+	}
+}
+
+func TestSlotTicksApplyOnce(t *testing.T) {
+	w := slotWant()
+	w.PhotoSchedule = []string{"0 * *"}
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0), Pos: 3}, w, mon(6, 30, 0))
+	d := Step(s, Timer, mon(7, 0, 0), w)
+	d = Step(d.State, Timer, mon(8, 0, 0), w)
+	if d.State.Mode != Today || !d.State.Pending || d.State.Pos != 3 {
+		t.Fatalf("during slot: %+v", d.State)
+	}
+	d = Step(d.State, Timer, mon(8, 30, 0), w)
+	if d.State.Mode != Photo || d.State.Pos != 4 || d.State.Pending {
+		t.Errorf("after slot: %+v", d.State)
+	}
+}
+
+func TestBackToBackSlots(t *testing.T) {
+	w := slotWant()
+	w.Slots = append(w.Slots, Slot{Days: weekdays, From: 8*60 + 30, To: 9 * 60, View: Week})
+	inSlot := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(7, 45, 0))
+
+	d := Step(inSlot, Button, mon(8, 0, 0), w)
+	if !d.State.DismissedUntil.Equal(mon(8, 30, 0)) {
+		t.Fatalf("dismissed until = %v, want 08:30", d.State.DismissedUntil)
+	}
+	d = Step(d.State, Timer, mon(8, 30, 0), w)
+	if d.State.Mode != Week || !d.State.Slot {
+		t.Errorf("dismissed, then next slot: %+v", d.State)
+	}
+
+	d = Step(inSlot, Timer, mon(8, 30, 0), w)
+	if d.State.Mode != Week || !d.State.Slot {
+		t.Errorf("undismissed, then next slot: %+v", d.State)
+	}
+
+	w.PhotoSchedule = []string{"30 8 *"}
+	inSlot = settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(8, 15, 0))
+	d = Step(inSlot, Timer, mon(8, 30, 0), w)
+	if d.State.Mode != Week || !d.State.Slot || !d.State.Pending {
+		t.Errorf("next slot with a photo time: %+v", d.State)
+	}
+}
+
+func TestNextStartAcrossWeekend(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: fri(6, 30, 0)}, w, fri(8, 15, 0))
+	d := Step(s, Timer, fri(8, 30, 0), w)
+	if d.State.Mode != Photo || d.State.Slot {
+		t.Fatalf("state = %+v", d.State)
+	}
+	pushes(t, d, "0 4 *", "30 6 1")
+}
+
+func TestSlotDST(t *testing.T) {
+	w := slotWant()
+	w.Slots = []Slot{{Days: 1 << time.Sunday, From: 6*60 + 30, To: 7 * 60, View: Today}}
+	got := nextSlotStart(w, time.Date(2026, 3, 7, 23, 0, 0, 0, ny), time.Time{})
+	if wantT := time.Date(2026, 3, 8, 6, 30, 0, 0, ny); !got.Equal(wantT) {
+		t.Errorf("next start = %v, want %v", got, wantT)
+	}
+	if _, off := got.Zone(); off != -4*60*60 {
+		t.Errorf("offset = %d, want EDT", off)
+	}
+}
+
+func TestSlotRemovedByConfig(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Today, Slot: true, Pending: true, Pos: 2, TicksThrough: mon(7, 0, 0)}, w, mon(7, 0, 0))
+	w.Slots = nil
+	d := Step(s, Timer, mon(7, 15, 0), w)
+	if d.State.Mode != Photo || d.State.Slot || d.State.Pos != 3 || d.State.Pending {
+		t.Errorf("state = %+v", d.State)
+	}
+}
+
+func TestOfflineThroughSlot(t *testing.T) {
+	w := slotWant()
+	w.PhotoSchedule = []string{"0 * *"}
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0), Pos: 5}, w, mon(6, 30, 0))
+	d := Step(s, Timer, mon(10, 0, 0), w)
+	if d.State.Mode != Photo || d.State.Slot || d.State.Pos != 6 || d.State.Pending {
+		t.Errorf("state = %+v", d.State)
+	}
+}
+
+func TestFirstContactInSlot(t *testing.T) {
+	d := Step(State{}, Timer, mon(7, 0, 0), slotWant())
+	if d.State.Mode != Today || !d.State.Slot || !d.State.Valid || d.State.Seed == 0 {
+		t.Errorf("state = %+v", d.State)
+	}
+	if !d.State.TicksThrough.Equal(mon(7, 0, 0)) {
+		t.Errorf("ticks through = %v, want 07:00", d.State.TicksThrough)
+	}
+}
+
+func TestNoSlotsUnchanged(t *testing.T) {
+	w := slotWant()
+	w.Slots = nil
+	p := Desired(State{Mode: Photo, Valid: true}, w, mon(7, 0, 0))
+	if len(p.RotateCron) != 1 || p.RotateCron[0] != "0 4 *" {
+		t.Errorf("rotate_cron = %q, want [\"0 4 *\"]", p.RotateCron)
+	}
+}
+
+func TestActiveSlotBounds(t *testing.T) {
+	w := slotWant()
+	for _, tc := range []struct {
+		t  time.Time
+		ok bool
+	}{
+		{mon(6, 29, 59), false},
+		{mon(6, 30, 0), true},
+		{mon(8, 29, 59), true},
+		{mon(8, 30, 0), false},
+		{time.Date(2026, 12, 5, 7, 0, 0, 0, ny), false}, // Saturday
+	} {
+		_, start, end, ok := activeSlot(w, tc.t)
+		if ok != tc.ok {
+			t.Errorf("activeSlot(%v) ok = %v, want %v", tc.t, ok, tc.ok)
+			continue
+		}
+		if ok && (!start.Equal(mon(6, 30, 0)) || !end.Equal(mon(8, 30, 0))) {
+			t.Errorf("activeSlot(%v) = [%v, %v)", tc.t, start, end)
+		}
+	}
+}
+
+func TestNextSlotStartSkipsDismissed(t *testing.T) {
+	w := slotWant()
+	// Before today's start, but today's slot is dismissed through its end.
+	got := nextSlotStart(w, mon(6, 0, 0), mon(8, 30, 0))
+	if wantT := time.Date(2026, 12, 1, 6, 30, 0, 0, ny); !got.Equal(wantT) {
+		t.Errorf("next start = %v, want %v", got, wantT)
+	}
+}

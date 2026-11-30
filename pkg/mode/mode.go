@@ -1,6 +1,7 @@
 // Package mode is the frame's screen cycle: photo → today → week → photo on
-// each button press, back to photo 5 minutes after the last press. It is pure
-// logic; the state travels in the frame's ETag (see etag.go).
+// each button press, back to photo 5 minutes after the last press, and a
+// calendar view during each scheduled slot. It is pure logic; the state
+// travels in the frame's ETag (see etag.go).
 package mode
 
 import (
@@ -117,13 +118,26 @@ type Decision struct {
 // triggers are true at this fetch, transition applies them, and Desired
 // schedules the next wake.
 //
+// A slot is active when now's local weekday is in its days and
+// from <= now < to, and live when it is active (allowing 30 s early) and its
+// end is after DismissedUntil. The screen moves by the first rule that
+// matches:
+//
+//   - Button: photo → today → week → photo, a slot's screen counting as its
+//     view. Entering today/week sets the timeout to 5 minutes from now,
+//     rounded up to the minute; entering photo clears it. The screen is no
+//     longer a slot's, and a slot active now is dismissed until its end.
+//   - A timer wake or first contact with a slot live: the slot's view, with
+//     Slot set and no timeout.
+//   - A timer wake on a slot's screen with no slot live: back to photo.
+//   - A timer wake on a pressed today/week at or after the timeout (allowing
+//     30 s early): back to photo.
+//   - Otherwise stay.
+//
+// Alongside the screen:
+//
 //   - No prior state: photo mode, a fresh shuffle seed, position 0, and
-//     photo ticks counted through now.
-//   - Button: photo → today → week → photo. Entering today/week sets the
-//     timeout to 5 minutes from now, rounded up to the minute; entering photo
-//     clears it.
-//   - Timer in today/week at or after the timeout (allowing 30 s early): back
-//     to photo. Otherwise stay.
+//     photo ticks counted through now; then a live slot takes over.
 //   - Photo tick: on a timer wake, a photo_schedule time in
 //     (TicksThrough, now + 30 s]; TicksThrough then moves to that bound,
 //     floored to the minute. Several photo times passed still make one tick.
@@ -135,8 +149,9 @@ type Decision struct {
 //     it, once, however many ticks there were.
 //   - Otherwise returning to photo keeps Pos, so the photo from before the
 //     calendar comes back. Button presses never change Pos.
-//   - The desired config is pushed when there was no prior state or it
-//     differs from what was last pushed.
+//   - The next wake (see nextWake) is pushed as an exact rule after the photo
+//     schedule. The desired config is pushed when there was no prior state or
+//     it differs from what was last pushed.
 func Step(prev State, wk Wake, now time.Time, w Want) Decision {
 	s := transition(prev, classify(prev, wk, now, w), now, w)
 	d := Desired(s, w, now)
@@ -152,7 +167,10 @@ func Step(prev State, wk Wake, now time.Time, w Want) Decision {
 type triggers struct {
 	first        bool      // no prior state
 	button       bool      // a press
-	timeoutDue   bool      // a timer wake on a calendar screen at or after its timeout
+	dismissTo    time.Time // on a press, the end of the slot active now; zero if none
+	slotLive     bool      // a timer wake or first contact with a slot live
+	slot         Slot      // the live slot, when slotLive
+	timeoutDue   bool      // a timer wake on a pressed calendar screen at or after its timeout
 	photoTick    bool      // a timer wake with a photo time since the last counted one
 	ticksThrough time.Time // TicksThrough after this fetch
 }
@@ -161,16 +179,23 @@ type triggers struct {
 func classify(prev State, wk Wake, now time.Time, w Want) triggers {
 	eff := now.Add(earlyWake)
 	floor := eff.Truncate(time.Minute)
-	switch {
-	case !prev.Valid:
-		return triggers{first: true, ticksThrough: floor}
-	case wk == Button:
-		return triggers{button: true, ticksThrough: prev.TicksThrough}
+	if wk == Button && prev.Valid {
+		t := triggers{button: true, ticksThrough: prev.TicksThrough}
+		if _, _, end, ok := activeSlot(w, now); ok {
+			t.dismissTo = end
+		}
+		return t
 	}
-	t := triggers{
-		timeoutDue:   prev.Mode != Photo && !now.Before(prev.TimeoutAt.Add(-earlyWake)),
-		ticksThrough: prev.TicksThrough,
+	var t triggers
+	if sl, _, end, ok := activeSlot(w, eff); ok && end.After(prev.DismissedUntil) {
+		t.slotLive, t.slot = true, sl
 	}
+	if !prev.Valid {
+		t.first, t.ticksThrough = true, floor
+		return t
+	}
+	t.timeoutDue = prev.Mode != Photo && !prev.Slot && !now.Before(prev.TimeoutAt.Add(-earlyWake))
+	t.ticksThrough = prev.TicksThrough
 	if prev.TicksThrough.IsZero() {
 		t.ticksThrough = floor
 	} else if photo, err := cron.Parse(w.PhotoSchedule); err == nil && photo.AnyIn(prev.TicksThrough.In(w.Loc), eff) {
@@ -181,26 +206,36 @@ func classify(prev State, wk Wake, now time.Time, w Want) triggers {
 
 // transition gives the state after a fetch with triggers t.
 func transition(prev State, t triggers, now time.Time, w Want) State {
+	var s State
 	if t.first {
-		return State{Mode: Photo, Seed: seedFrom(now), Valid: true, TicksThrough: t.ticksThrough}
-	}
-	s := prev
-	s.TicksThrough = t.ticksThrough
-	if t.photoTick {
-		if s.Mode == Photo {
-			s.Pos++
-		} else {
-			s.Pending = true
+		s = State{Mode: Photo, Seed: seedFrom(now), Valid: true, TicksThrough: t.ticksThrough}
+	} else {
+		s = prev
+		s.TicksThrough = t.ticksThrough
+		if t.photoTick {
+			if s.Mode == Photo {
+				s.Pos++
+			} else {
+				s.Pending = true
+			}
 		}
 	}
 	switch {
 	case t.button:
+		s.Slot = false
+		if !t.dismissTo.IsZero() {
+			s.DismissedUntil = t.dismissTo
+		}
 		s.Mode = (s.Mode + 1) % numModes
 		if s.Mode == Photo {
 			s = toPhoto(s)
 		} else {
 			s.TimeoutAt = ceilMinute(now.Add(Timeout))
 		}
+	case t.slotLive:
+		s.Mode, s.Slot, s.TimeoutAt = t.slot.View, true, time.Time{}
+	case s.Slot:
+		s = toPhoto(s)
 	case t.timeoutDue:
 		s = toPhoto(s)
 	}
@@ -209,7 +244,7 @@ func transition(prev State, t triggers, now time.Time, w Want) State {
 
 // toPhoto puts s on the photo screen, applying a pending advance.
 func toPhoto(s State) State {
-	s.Mode, s.TimeoutAt = Photo, time.Time{}
+	s.Mode, s.Slot, s.TimeoutAt = Photo, false, time.Time{}
 	if s.Pending {
 		s.Pos++
 		s.Pending = false
@@ -218,13 +253,25 @@ func toPhoto(s State) State {
 }
 
 // nextWake is when the frame should next wake for the server's sake, beyond
-// its photo schedule; zero means no such wake. On a calendar screen that is
-// its timeout.
+// its photo schedule; zero means no such wake. It is the earliest of: the
+// timeout on a pressed calendar screen; the slot's end on a slot's screen,
+// and on a today slot the first quarter hour before that end; and the next
+// start of a slot that isn't dismissed.
 func nextWake(s State, w Want, now time.Time) time.Time {
-	if s.Mode != Photo && !s.TimeoutAt.IsZero() {
-		return s.TimeoutAt
+	eff := now.Add(earlyWake)
+	var timeout, end, refresh time.Time
+	switch {
+	case s.Slot:
+		if _, _, e, ok := activeSlot(w, eff); ok {
+			end = e
+			if r := nextRefresh(eff, w.Loc); s.Mode == Today && r.Before(end) {
+				refresh = r
+			}
+		}
+	case s.Mode != Photo:
+		timeout = s.TimeoutAt
 	}
-	return time.Time{}
+	return earliest(timeout, end, refresh, nextSlotStart(w, eff, s.DismissedUntil))
 }
 
 func ceilMinute(t time.Time) time.Time {
