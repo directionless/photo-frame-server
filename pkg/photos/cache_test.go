@@ -222,3 +222,27 @@ func TestNilCache(t *testing.T) {
 		t.Error("nil cache hit")
 	}
 }
+
+func TestCacheOpenSkipsUnreadableSubfolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read anything")
+	}
+	dir := t.TempDir()
+	k := testKey("a")
+	openTestCache(t, dir, 1<<20).Put(k, []byte("body"), "image/jpeg")
+	bad := filepath.Join(dir, "zz")
+	if err := os.Mkdir(bad, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bad, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(bad, 0o755) })
+	c, err := OpenCache(dir, 1<<20)
+	if err != nil {
+		t.Fatalf("OpenCache with an unreadable subfolder: %v", err)
+	}
+	if _, _, ok := c.Get(k); !ok {
+		t.Error("entry beside the unreadable folder lost")
+	}
+}

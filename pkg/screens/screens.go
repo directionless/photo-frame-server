@@ -87,9 +87,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 			break
 		}
 		out, res, err := f.photoOutput(ctx, p, size)
-		if res != cacheNone {
-			metrics.PhotoCache.WithLabelValues(f.Name, string(res)).Inc()
-		}
+		metrics.PhotoCache.WithLabelValues(f.Name, string(res)).Inc()
 		if err != nil {
 			// After the budget ran out, the failure is counted once below.
 			if stage := errorStage(err); stage != "" && ctx.Err() == nil {
@@ -124,11 +122,10 @@ func cacheKey(p photos.Photo, size image.Point, options string) string {
 }
 
 // cacheResult says where photoOutput found its image, as a metrics.PhotoCache
-// result; cacheNone when the frame has no cache.
+// result.
 type cacheResult string
 
 const (
-	cacheNone        cacheResult = ""
 	cacheHitPrefetch cacheResult = metrics.CacheHitPrefetch // the frame's prefetched photo
 	cacheHitDisk     cacheResult = metrics.CacheHitDisk
 	cacheMiss        cacheResult = metrics.CacheMiss
@@ -162,13 +159,12 @@ func (f *Frame) photoOutput(ctx context.Context, p photos.Photo, size image.Poin
 	if out, ok := f.prefetch.get(key); ok {
 		return out, cacheHitPrefetch, nil
 	}
-	res := cacheNone
 	if f.Cache != nil {
 		if body, ct, ok := f.Cache.Get(key); ok {
 			return Output{Body: body, ContentType: ct, Content: hashOf(body)}, cacheHitDisk, nil
 		}
-		res = cacheMiss
 	}
+	res := cacheMiss // the slot lookup always runs, so finding nothing is a miss
 	img, err := preparePhoto(ctx, p, size)
 	if err != nil {
 		return Output{}, res, err

@@ -10,8 +10,8 @@ config:
   existingSecret: ""
   key: config.yaml
 
-# Photo folders, mounted read-only. Each mountPath must match a frame's
-# `photos:` path in the config.
+# Photo folders, mounted read-only. Each mountPath must match a
+# `directory:` entry under a frame's `photos:` in the config.
 #   - name: family
 #     mountPath: /photos/family
 #     volume:

@@ -58,10 +58,12 @@ const (
 
 var cacheResults = []string{CacheHitPrefetch, CacheHitDisk, CacheMiss}
 
-// PhotoCache counts where each photo shown came from, by frame and result.
+// PhotoCache counts photo lookups on the request path, failed tries included,
+// by frame and result: one count per lookup, whether or not a disk cache is
+// configured.
 var PhotoCache = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Name: "photo_frame_server_photo_cache_total",
-	Help: "Photo cache lookups, by frame and result (hit_prefetch, hit_disk or miss).",
+	Help: "Photo lookups on the request path, one per try and failed tries included, by frame and result (hit_prefetch, hit_disk or miss).",
 }, []string{"frame", "result"})
 
 func init() {

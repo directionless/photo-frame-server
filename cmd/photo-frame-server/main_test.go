@@ -198,7 +198,7 @@ func TestPhotoSourcesShared(t *testing.T) {
 }
 
 // iCloudConfig loads a config whose frames b and a each list the albums
-// ALBUM1 (and, for a, ALBUM2 after it) plus a folder.
+// ALBUM1 plus a folder; a also lists ALBUM2, ahead of ALBUM1.
 func iCloudConfig(t *testing.T) *config.Config {
 	t.Helper()
 	dir := t.TempDir()

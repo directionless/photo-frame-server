@@ -52,6 +52,10 @@ real one out of git. See [config.example.yaml](config.example.yaml).
     (`https://www.icloud.com/sharedalbum/#<token>`). Treat it as a secret,
     like the calendar URLs. iPhone HEIC photos in an iCloud album arrive as
     JPEG.
+
+  Upgrading: `photos` used to be a single path and is now a list, so
+  `photos: /path` becomes `photos:` followed by `- directory: /path`. Every
+  frame starts a fresh shuffle once after upgrading.
 - `photo_cache_dir` and `photo_cache_max_mb` (top level): a directory, shared
   by all frames, that keeps finished images so a repeat costs no download or
   resize, and the most space it may use in MB (default 500). Without

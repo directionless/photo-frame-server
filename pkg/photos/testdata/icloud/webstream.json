@@ -26,7 +26,7 @@
       "width": "6192",
       "height": "4128",
       "derivatives": {
-        "385": {"checksum": "small1checksum", "fileSize": "31000", "width": "385", "height": "257"},
+        "9999": {"checksum": "small1checksum", "fileSize": "31000", "width": "385", "height": "257"},
         "2304": {"checksum": "big1checksum", "fileSize": "8500000", "width": "6192", "height": "4128"}
       }
     },

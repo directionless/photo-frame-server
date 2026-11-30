@@ -60,8 +60,18 @@ func OpenCache(dir string, maxBytes int64) (*Cache, error) {
 	defer root.Close()
 	c := &Cache{dir: dir, max: maxBytes, index: map[string]cacheEntry{}, now: time.Now}
 	err = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
+		if err != nil {
+			if path == "." {
+				return err
+			}
+			slog.Warn("photo cache: skipping unreadable entry", "path", path, "err", err)
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
 		}
 		name := d.Name()
 		if strings.HasPrefix(name, tempPrefix) {

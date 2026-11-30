@@ -481,12 +481,15 @@ func TestRenderPhotoCacheFingerprintChange(t *testing.T) {
 	}
 }
 
-func TestRenderPhotoNoCacheCountsNothing(t *testing.T) {
+func TestRenderPhotoNoDiskCacheCountsMiss(t *testing.T) {
 	f := cachedFrame(t, newCountingSource(t, "a"), nil)
 	renderAt(f, false)
-	for _, r := range []string{"miss", "hit_disk", "hit_prefetch"} {
+	if v := cacheCount(f.Name, "miss"); v != 1 {
+		t.Errorf("miss = %v without a disk cache, want 1", v)
+	}
+	for _, r := range []string{"hit_disk", "hit_prefetch"} {
 		if v := cacheCount(f.Name, r); v != 0 {
-			t.Errorf("%s = %v without a cache", r, v)
+			t.Errorf("%s = %v without a disk cache", r, v)
 		}
 	}
 }

@@ -21,8 +21,10 @@ type Photo struct {
 type Source interface {
 	// String names the source for logs and the "No photos" screen.
 	String() string
-	// List returns the source's photos. It may return photos with an error,
-	// e.g. a stale listing.
+	// List returns the source's photos. If a refresh fails and there is a
+	// last good listing, it returns that listing and a nil error (the source
+	// logs the failure); it returns an error only when it has nothing to
+	// return.
 	List(ctx context.Context) ([]Photo, error)
 	// Open returns a photo's encoded bytes. The caller closes it.
 	Open(ctx context.Context, p Photo) (io.ReadCloser, error)

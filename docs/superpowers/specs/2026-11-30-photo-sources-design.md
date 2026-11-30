@@ -184,6 +184,8 @@ frames:
   (e.g. `frames.living-room.photos[2]`). Anything else that isn't this shape,
   the old `photos: /some/path` included, is an ordinary YAML decode error; no
   special message.
+  An unknown key is reported by YAML with its line number (via strict
+  decoding) rather than by entry index.
 - `icloud` must be `https://www.icloud.com/sharedalbum/#<token>` with a token
   of `[A-Za-z0-9_-]+`. Validation errors must not echo the token.
 
