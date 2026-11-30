@@ -58,17 +58,34 @@ func Render(ctx context.Context, f *Frame, st mode.State, now time.Time, portrai
 	return renderCalendar(ctx, f, st, now.In(f.Loc), size, portrait), st
 }
 
+// photoBudget bounds one photo request, and openLimit one photo's fetch within
+// it. The frame's own HTTP timeout is longer than the budget, so a slow source
+// yields the "No photos" screen instead of a failed request. They are vars so
+// tests can shrink them.
+var (
+	photoBudget = 20 * time.Second
+	openLimit   = 15 * time.Second
+)
+
 func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point) (Output, mode.State) {
-	list, h, _ := f.Photos.List(ctx)
+	ctx, cancel := context.WithTimeout(ctx, photoBudget)
+	defer cancel()
+	list, h, failed := f.Photos.List(ctx)
+	if failed {
+		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageList).Inc()
+	}
 	if h != st.ListHash {
 		st.Seed, st.Pos, st.ListHash = reseed(st.Seed, h), 0, h
 	}
 	for i, p := range photos.Pick(list, st.Seed, st.Pos) {
-		if i == maxTries {
+		if i == maxTries || ctx.Err() != nil {
 			break
 		}
-		img, err := preparePhoto(ctx, p, size)
+		img, stage, err := preparePhoto(ctx, p, size)
 		if err != nil {
+			if ctx.Err() == nil { // otherwise the budget ran out, counted below
+				metrics.PhotoErrors.WithLabelValues(f.Name, stage).Inc()
+			}
 			slog.Warn("skipping photo", "frame", f.Name, "source", p.Source.String(), "photo", p.Name, "err", err)
 			continue
 		}
@@ -79,21 +96,31 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 		}
 		return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, st
 	}
+	if ctx.Err() != nil {
+		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageBudget).Inc()
+		slog.Warn("photo time budget spent", "frame", f.Name, "budget", photoBudget)
+	}
 	where := f.Photos.String()
 	msg := render.Message(size, f.Device.Palette, "No photos", where)
 	return bmpOutput(render.ToNative(msg), hashOf([]byte("no photos:"+where+fmt.Sprint(size)))), st
 }
 
 // preparePhoto opens p from its source and prepares it, closing it before
-// returning.
-func preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (image.Image, error) {
+// returning. On error, stage says which step failed.
+func preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (img image.Image, stage string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, openLimit)
+	defer cancel()
 	r, err := p.Source.Open(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, metrics.StageRead, err
 	}
 	defer r.Close()
 	metrics.Activity(metrics.PhotoFetch)
-	return photos.Prepare(r, size)
+	img, err = photos.Prepare(r, size)
+	if err != nil {
+		return nil, metrics.StageDecode, err
+	}
+	return img, "", nil
 }
 
 func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time, size image.Point, portrait bool) Output {

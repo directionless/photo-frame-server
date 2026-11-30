@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"golang.org/x/image/bmp"
 
 	"github.com/directionless/photo-frame-server/pkg/calendar"
 	"github.com/directionless/photo-frame-server/pkg/device"
+	"github.com/directionless/photo-frame-server/pkg/metrics"
 	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/photos"
 	"github.com/directionless/photo-frame-server/pkg/render"
@@ -274,5 +276,119 @@ func TestRenderEmptyFolderPortraitIsNative(t *testing.T) {
 	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), true)
 	if b := decodeBMP(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
 		t.Errorf("portrait No-photos BMP is %v, want native 800×480", b)
+	}
+}
+
+// fakeSource is a configurable photo source for the time-budget and error tests.
+type fakeSource struct {
+	list    []photos.Photo
+	listErr error
+	open    func(ctx context.Context) (io.ReadCloser, error)
+}
+
+func (fakeSource) String() string { return "fake" }
+func (s fakeSource) List(context.Context) ([]photos.Photo, error) {
+	return s.list, s.listErr
+}
+func (s fakeSource) Open(ctx context.Context, _ photos.Photo) (io.ReadCloser, error) {
+	return s.open(ctx)
+}
+
+func oneFakePhoto(s *fakeSource) {
+	s.list = []photos.Photo{{Name: "a.jpg", Fingerprint: "a"}}
+}
+
+func errCount(frame, stage string) float64 {
+	return testutil.ToFloat64(metrics.PhotoErrors.WithLabelValues(frame, stage))
+}
+
+// renderFake renders a photo screen from src and returns the content type and
+// how much each stage's error counter rose.
+func renderFake(t *testing.T, src *fakeSource) (string, map[string]float64) {
+	t.Helper()
+	for i := range src.list {
+		src.list[i].Source = src
+	}
+	f := newFrame(t, t.TempDir(), nil)
+	f.Name = t.Name()
+	f.Photos = photos.NewPool(src)
+	stages := []string{"list", "read", "decode", "budget"}
+	before := map[string]float64{}
+	for _, s := range stages {
+		before[s] = errCount(f.Name, s)
+	}
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	delta := map[string]float64{}
+	for _, s := range stages {
+		delta[s] = errCount(f.Name, s) - before[s]
+	}
+	return out.ContentType, delta
+}
+
+func TestRenderPhotoBudget(t *testing.T) {
+	old := photoBudget
+	photoBudget = 200 * time.Millisecond
+	t.Cleanup(func() { photoBudget = old })
+	src := &fakeSource{open: func(ctx context.Context) (io.ReadCloser, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	oneFakePhoto(src)
+	start := time.Now()
+	ct, d := renderFake(t, src)
+	if el := time.Since(start); el > 2*time.Second {
+		t.Errorf("render took %v, want about the 200ms budget", el)
+	}
+	if ct != "image/bmp" {
+		t.Errorf("content type %q, want the No photos screen", ct)
+	}
+	if d["budget"] != 1 || d["read"] != 0 {
+		t.Errorf("counts = %v, want budget 1 and read 0", d)
+	}
+}
+
+func TestRenderPhotoOpenLimit(t *testing.T) {
+	old := openLimit
+	openLimit = 50 * time.Millisecond
+	t.Cleanup(func() { openLimit = old })
+	src := &fakeSource{open: func(ctx context.Context) (io.ReadCloser, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	oneFakePhoto(src)
+	ct, d := renderFake(t, src)
+	if ct != "image/bmp" {
+		t.Errorf("content type %q", ct)
+	}
+	if d["read"] != 1 || d["budget"] != 0 {
+		t.Errorf("counts = %v, want read 1 and budget 0", d)
+	}
+}
+
+func TestRenderPhotoReadError(t *testing.T) {
+	src := &fakeSource{open: func(context.Context) (io.ReadCloser, error) { return nil, os.ErrNotExist }}
+	oneFakePhoto(src)
+	_, d := renderFake(t, src)
+	if d["read"] != 1 || d["decode"] != 0 || d["budget"] != 0 {
+		t.Errorf("counts = %v, want read 1 only", d)
+	}
+}
+
+func TestRenderPhotoDecodeError(t *testing.T) {
+	src := &fakeSource{open: func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader([]byte("not a jpeg"))), nil
+	}}
+	oneFakePhoto(src)
+	_, d := renderFake(t, src)
+	if d["decode"] != 1 || d["read"] != 0 || d["budget"] != 0 {
+		t.Errorf("counts = %v, want decode 1 only", d)
+	}
+}
+
+func TestRenderPhotoListError(t *testing.T) {
+	src := &fakeSource{listErr: os.ErrPermission}
+	_, d := renderFake(t, src)
+	if d["list"] != 1 {
+		t.Errorf("counts = %v, want list 1", d)
 	}
 }

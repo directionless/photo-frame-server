@@ -33,8 +33,24 @@ var Wakes = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Help: "Frame image requests, by frame and wake reason (button or timer).",
 }, []string{"frame", "reason"})
 
+// Photo error stages.
+const (
+	StageList   = "list"   // a photo source could not be listed
+	StageRead   = "read"   // a photo could not be opened or fetched
+	StageDecode = "decode" // a photo's bytes could not be decoded
+	StageBudget = "budget" // the time budget ran out before a photo was drawn
+)
+
+var photoStages = []string{StageList, StageRead, StageDecode, StageBudget}
+
+// PhotoErrors counts photo failures by frame and stage.
+var PhotoErrors = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "photo_frame_server_photo_errors_total",
+	Help: "Photo failures, by frame and stage (list, read, decode or budget).",
+}, []string{"frame", "stage"})
+
 func init() {
-	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes)
+	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors)
 }
 
 // Activity records that an activity just succeeded. It panics on a name not
@@ -51,4 +67,7 @@ func Activity(name string) {
 func InitFrame(frame string) {
 	Wakes.WithLabelValues(frame, "button")
 	Wakes.WithLabelValues(frame, "timer")
+	for _, stage := range photoStages {
+		PhotoErrors.WithLabelValues(frame, stage)
+	}
 }

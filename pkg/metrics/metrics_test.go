@@ -22,3 +22,15 @@ func TestActivityUnknownPanics(t *testing.T) {
 	}()
 	Activity("poll-a-hostname")
 }
+
+func TestInitFrameCreatesPhotoErrorSeries(t *testing.T) {
+	InitFrame("init-test")
+	for _, stage := range []string{"list", "read", "decode", "budget"} {
+		if v := testutil.ToFloat64(PhotoErrors.WithLabelValues("init-test", stage)); v != 0 {
+			t.Errorf("stage %s = %v, want 0", stage, v)
+		}
+	}
+	if n := testutil.CollectAndCount(PhotoErrors); n != 4 {
+		t.Errorf("series = %d, want 4", n)
+	}
+}
