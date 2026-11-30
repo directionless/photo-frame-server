@@ -32,7 +32,7 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 # here and in .github/workflows/test.yml.
 GOLANGCI_LINT_VERSION := 2.15.0
 
-.PHONY: help hooks build test lint guard vuln check dist image clean release-major release-minor release-patch
+.PHONY: help hooks build test lint guard vuln check generate-placesdb dist image clean release-major release-minor release-patch
 
 help:
 	@echo "make hooks    use .githooks/ in this clone (once per clone)"
@@ -42,6 +42,7 @@ help:
 	@echo "make guard    no private calendar URLs, home paths or big files in git"
 	@echo "make vuln     govulncheck (needs the network)"
 	@echo "make check    lint, guard, test and vuln: what CI runs"
+	@echo "make generate-placesdb   refresh the embedded city list from GeoNames (needs the network)"
 	@echo "make dist     release binaries and SHA256SUMS in $(DIST)/"
 	@echo "make image    build the container image from $(DIST)/ (docker buildx)"
 	@echo "make release-patch|minor|major   tag the next version and push the tag"
@@ -72,6 +73,10 @@ vuln:
 	go run $(GOVULNCHECK) ./...
 
 check: lint guard test vuln
+
+# Downloads the GeoNames dumps and rewrites pkg/chyron/places/data/.
+generate-placesdb:
+	go run ./pkg/chyron/places/internal/gen -out pkg/chyron/places/data
 
 # One binary per platform, plus SHA256SUMS: what goes on a GitHub release.
 dist:

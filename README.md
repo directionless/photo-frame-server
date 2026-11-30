@@ -70,6 +70,15 @@ Check a config without starting the server:
 photo-frame-server -config config.yaml -check-config
 ```
 
+## Place names
+
+The city list in `pkg/chyron/places/data/` is derived from
+[GeoNames](https://www.geonames.org) (cities with 5000+ people, region,
+country and time zone names), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). To refresh it from
+the latest dump, run `make generate-placesdb` (needs the network) and commit
+the result; a quarterly workflow does this and opens a pull request.
+
 ## Debugging
 
 `-debug` logs every HTTP request and response with all their headers

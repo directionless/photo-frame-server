@@ -1,0 +1,50 @@
+# Refreshes the embedded city list (pkg/chyron/places/data) from GeoNames each
+# quarter and opens a pull request if it changed. The last step fails unless
+# the repo allows GitHub Actions to create pull requests (Settings > Actions >
+# General); that failure is expected until someone turns it on.
+name: placesdb
+
+on:
+  schedule:
+    - cron: "0 6 1 1,4,7,10 *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Installs golangci-lint for `make check`. Keep the version in step with
+      # GOLANGCI_LINT_VERSION in the Makefile.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          install-only: true
+      - run: make generate-placesdb
+      - name: Open a pull request if the data changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "city data unchanged"
+            exit 0
+          fi
+          make check
+          today=$(date -u +%Y-%m-%d)
+          branch="placesdb-$today"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add pkg/chyron/places/data
+          git commit -m "Refresh the city list from GeoNames"
+          git push origin "$branch"
+          gh pr create \
+            --title "Refresh the city list from GeoNames" \
+            --body "Regenerated with \`make generate-placesdb\` from the GeoNames dumps downloaded on $today."
