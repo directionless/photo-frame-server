@@ -98,6 +98,21 @@ func TestPrefetchServesNextPhoto(t *testing.T) {
 	}
 }
 
+func TestPrefetchHitsWithChyronOn(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
+	f := cachedFrame(t, src, nil)
+	f.Chyron, f.Country = true, "US"
+	hits := cacheCount(f.Name, "hit_prefetch")
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	f.waitPrefetch()
+	st.Pos++
+	renderState(f, st)
+	f.waitPrefetch()
+	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 1 {
+		t.Errorf("hit_prefetch rose by %v, want 1", v)
+	}
+}
+
 func TestPrefetchUnusedWhenSetChanges(t *testing.T) {
 	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
 	// Find a starting seed whose prefetched photo isn't the new set's first,

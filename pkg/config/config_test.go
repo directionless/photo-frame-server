@@ -129,3 +129,20 @@ func write(t *testing.T, body string) string {
 	}
 	return p
 }
+
+func TestLoadChyron(t *testing.T) {
+	c, err := Load(write(t, good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Frames["den"].Chyron {
+		t.Error("chyron is on by default")
+	}
+	c, err = Load(write(t, good+"    chyron: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Frames["den"].Chyron {
+		t.Error("chyron: true did not parse")
+	}
+}

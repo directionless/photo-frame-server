@@ -13,9 +13,12 @@ import (
 	"hash/fnv"
 	"image"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/calendar"
+	"github.com/directionless/photo-frame-server/pkg/chyron"
+	"github.com/directionless/photo-frame-server/pkg/chyron/places"
 	"github.com/directionless/photo-frame-server/pkg/device"
 	"github.com/directionless/photo-frame-server/pkg/metrics"
 	"github.com/directionless/photo-frame-server/pkg/mode"
@@ -35,6 +38,8 @@ type Frame struct {
 	Calendar *calendar.Source // nil if no calendars; shared per identical URL list
 	Loc      *time.Location
 	Cache    *photos.Cache // finished photos, shared by all frames; nil for none
+	Chyron   bool          // draw each photo's date and place on it
+	Country  string        // the frame's ISO country code, or ""; shapes how places are worded
 
 	prefetch prefetchSlot // the frame's next photo, prepared ahead
 }
@@ -110,15 +115,29 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 
 // renderVersion is part of every cache key. Bump it whenever a change alters
 // how a photo is drawn, so images drawn the old way aren't reused.
-const renderVersion = 1
+const renderVersion = 2
 
 // cacheKey names p drawn at size with the frame's render options (the
-// per-frame settings that change the drawn image; none yet). Frames with the
-// same size and options share entries, and so does the same photo reached
-// through two sources.
+// per-frame settings that change the drawn image, from renderOptions). Frames
+// with the same size and options share entries, and so does the same photo
+// reached through two sources. Each field is written with its length in front,
+// so no field's content can mimic a separator.
 func cacheKey(p photos.Photo, size image.Point, options string) string {
-	s := sha256.Sum256(fmt.Appendf(nil, "%d|%s|%dx%d|%s", renderVersion, p.Fingerprint, size.X, size.Y, options))
-	return hex.EncodeToString(s[:])
+	h := sha256.New()
+	for _, field := range []string{strconv.Itoa(renderVersion), p.Fingerprint, fmt.Sprintf("%dx%d", size.X, size.Y), options} {
+		fmt.Fprintf(h, "%d:%s", len(field), field)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// renderOptions is the part of f's settings that changes how a photo is drawn,
+// for cacheKey. The photoOutput and prefetch lookups must both use it, or the
+// prefetch slot would never hit.
+func (f *Frame) renderOptions() string {
+	if !f.Chyron {
+		return ""
+	}
+	return "chyron|" + f.Country + "|" + places.Version()
 }
 
 // cacheResult says where photoOutput found its image, as a metrics.PhotoCache
@@ -155,7 +174,7 @@ func errorStage(err error) string {
 // their own; the result says where the image came from, and errorStage(err)
 // at which stage it failed.
 func (f *Frame) photoOutput(ctx context.Context, p photos.Photo, size image.Point) (Output, cacheResult, error) {
-	key := cacheKey(p, size, "")
+	key := cacheKey(p, size, f.renderOptions())
 	if out, ok := f.prefetch.get(key); ok {
 		return out, cacheHitPrefetch, nil
 	}
@@ -165,7 +184,7 @@ func (f *Frame) photoOutput(ctx context.Context, p photos.Photo, size image.Poin
 		}
 	}
 	res := cacheMiss // the slot lookup always runs, so finding nothing is a miss
-	img, err := preparePhoto(ctx, p, size)
+	img, err := f.preparePhoto(ctx, p, size)
 	if err != nil {
 		return Output{}, res, err
 	}
@@ -179,7 +198,8 @@ func (f *Frame) photoOutput(ctx context.Context, p photos.Photo, size image.Poin
 
 // preparePhoto opens p from its source and prepares it, closing it before
 // returning. Its errors are *stageError.
-func preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (image.Image, error) {
+// When the frame has the chyron on, it is drawn on the result.
+func (f *Frame) preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (image.Image, error) {
 	ctx, cancel := context.WithTimeout(ctx, openLimit)
 	defer cancel()
 	r, err := p.Source.Open(ctx, p)
@@ -188,9 +208,16 @@ func preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (image.
 	}
 	defer r.Close()
 	metrics.Activity(metrics.PhotoFetch)
-	img, _, err := photos.Prepare(r, size)
+	img, meta, err := photos.Prepare(r, size)
 	if err != nil {
 		return nil, &stageError{metrics.StageDecode, err}
+	}
+	if f.Chyron {
+		taken := meta.Taken
+		if taken.IsZero() {
+			taken = p.Taken
+		}
+		chyron.Draw(img, chyron.NewLabel(taken, meta.GPS, f.Country))
 	}
 	return img, nil
 }

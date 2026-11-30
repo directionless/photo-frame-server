@@ -64,7 +64,7 @@ func (f *Frame) startPrefetch(list []photos.Photo, seed, pos uint32, size image.
 }
 
 func (f *Frame) prefetchPhoto(p photos.Photo, size image.Point) {
-	key := cacheKey(p, size, "")
+	key := cacheKey(p, size, f.renderOptions())
 	if _, ok := f.prefetch.get(key); ok {
 		return
 	}

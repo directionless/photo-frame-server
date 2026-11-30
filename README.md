@@ -61,6 +61,12 @@ real one out of git. See [config.example.yaml](config.example.yaml).
   resize, and the most space it may use in MB (default 500). Without
   `photo_cache_dir` nothing is cached on disk. If the directory can't be
   used, the server logs a warning and runs without it.
+- `chyron`: `true` draws each photo's date (month and year) and place on a
+  bar along its bottom edge. The date comes from the photo's EXIF, or the
+  source's own date; the place from its GPS position, matched offline to the
+  nearest city in the built-in list (see Place names), worded for the
+  frame's country. A missing date or place is left out, and a photo with
+  neither gets no bar. Default `false`.
 - `calendars`: Google Calendar "Secret address in iCal format" URLs (calendar
   settings → Integrate calendar).
 

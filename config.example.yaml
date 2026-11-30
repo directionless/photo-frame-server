@@ -39,6 +39,11 @@ frames:
       # A public iCloud shared-album link. It is a secret, like the calendar
       # URLs. iPhone HEIC photos in an album arrive as JPEG.
       # - icloud: "https://www.icloud.com/sharedalbum/#REPLACE_ME"
+    # Draw each photo's date (month and year) and place on a bar along its
+    # bottom edge. Place names come from the photo's GPS position, looked up
+    # offline in a built-in city list; a missing date or place is left out, and
+    # a photo with neither gets no bar.
+    chyron: true
     # Google Calendar "secret address in iCal format" URLs.
     calendars:
       - "https://calendar.google.com/calendar/ical/replace-me/private-replace-me/basic.ics"

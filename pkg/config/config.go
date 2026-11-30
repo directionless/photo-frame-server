@@ -89,6 +89,7 @@ type Frame struct {
 	PhotoSchedule []string      `yaml:"photo_schedule"`
 	Photos        []PhotoSource `yaml:"photos"`
 	Calendars     []string      `yaml:"calendars"`
+	Chyron        bool          `yaml:"chyron"` // draw each photo's date and place on it
 
 	loc   *time.Location
 	posix string

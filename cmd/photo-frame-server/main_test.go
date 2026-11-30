@@ -309,3 +309,37 @@ func TestPhotoCacheUnusable(t *testing.T) {
 		t.Errorf("frame fetch without a cache: %d", code)
 	}
 }
+
+func TestFrameChyronAndCountry(t *testing.T) {
+	dir := t.TempDir()
+	frame := func(name, tz, extra string) string {
+		return fmt.Sprintf(`  %s:
+    type: esp32-photoframe
+    device: reterminal-e1002
+    token: t-%[1]s
+    timezone: %s
+    photo_schedule: ["0 * *"]
+    photos:
+      - directory: %s
+%s`, name, tz, dir, extra)
+	}
+	body := "frames:\n" + frame("on", "America/New_York", "    chyron: true\n") + frame("off", "Europe/London", "")
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames, _, err := newFrames(cfg, http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if on := frames["on"]; !on.Chyron || on.Country != "US" {
+		t.Errorf("on: Chyron=%v Country=%q, want true, US", on.Chyron, on.Country)
+	}
+	if off := frames["off"]; off.Chyron || off.Country != "GB" {
+		t.Errorf("off: Chyron=%v Country=%q, want false, GB", off.Chyron, off.Country)
+	}
+}

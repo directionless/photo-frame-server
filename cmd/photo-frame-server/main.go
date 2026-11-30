@@ -22,6 +22,7 @@ import (
 
 	"github.com/directionless/photo-frame-server/pkg/buildinfo"
 	"github.com/directionless/photo-frame-server/pkg/calendar"
+	"github.com/directionless/photo-frame-server/pkg/chyron/places"
 	"github.com/directionless/photo-frame-server/pkg/config"
 	"github.com/directionless/photo-frame-server/pkg/debuglog"
 	"github.com/directionless/photo-frame-server/pkg/device"
@@ -208,6 +209,8 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 			Calendar: src,
 			Loc:      fc.Location(),
 			Cache:    cache,
+			Chyron:   fc.Chyron,
+			Country:  places.CountryForZone(fc.Timezone),
 		}
 		tokens[name] = fc.Token
 		metrics.InitFrame(name)
