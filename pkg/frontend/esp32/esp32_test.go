@@ -127,8 +127,8 @@ func TestFullCycle(t *testing.T) {
 		screen mode.Mode
 		cron   []string
 	}{
-		{at(14, 32, 10), mode.Today, []string{"0 * *", "38 14 *"}},
-		{at(14, 33, 20), mode.Week, []string{"0 * *", "39 14 *"}},
+		{at(14, 32, 10), mode.Today, []string{"0 * *", "38 14 0"}},
+		{at(14, 33, 20), mode.Week, []string{"0 * *", "39 14 0"}},
 		{at(14, 34, 0), mode.Photo, []string{"0 * *"}},
 	}
 	for _, st := range steps {

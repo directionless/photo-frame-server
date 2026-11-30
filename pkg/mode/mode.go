@@ -88,7 +88,7 @@ type Push struct {
 func Desired(s State, w Want) Push {
 	rules := append([]string(nil), w.PhotoSchedule...)
 	if s.Mode != Photo && !s.TimeoutAt.IsZero() {
-		rules = append(rules, cron.TimeoutRule(s.TimeoutAt.In(w.Loc)))
+		rules = append(rules, cron.ExactRule(s.TimeoutAt.In(w.Loc)))
 	}
 	return Push{AutoRotate: true, Timezone: w.Timezone, RotateCron: rules}
 }

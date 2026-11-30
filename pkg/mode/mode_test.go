@@ -71,13 +71,13 @@ func TestButtonCycle(t *testing.T) {
 	if d.State.Mode != Today || !d.State.TimeoutAt.Equal(at(14, 38, 0)) {
 		t.Fatalf("after 1st press: %+v", d.State)
 	}
-	pushes(t, d, "0 * *", "38 14 *")
+	pushes(t, d, "0 * *", "38 14 0")
 
 	d = Step(d.State, Button, at(14, 33, 20), w)
 	if d.State.Mode != Week || !d.State.TimeoutAt.Equal(at(14, 39, 0)) {
 		t.Fatalf("after 2nd press: %+v", d.State)
 	}
-	pushes(t, d, "0 * *", "39 14 *")
+	pushes(t, d, "0 * *", "39 14 0")
 
 	d = Step(d.State, Button, at(14, 34, 0), w)
 	if d.State.Mode != Photo || !d.State.TimeoutAt.IsZero() {
