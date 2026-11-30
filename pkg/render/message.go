@@ -22,7 +22,7 @@ func Message(size image.Point, pal Palette, title, detail string) *image.Palette
 }
 
 func (c *Canvas) centered(face font.Face, y, maxW int, s string, idx uint8) {
-	s = fitText(face, s, maxW)
+	s = FitText(face, s, maxW)
 	x := (c.Img.Bounds().Dx() - textWidth(face, s)) / 2
 	c.Text(face, x, y, s, idx)
 }

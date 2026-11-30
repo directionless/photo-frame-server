@@ -46,7 +46,7 @@ func (c *Canvas) Text(face font.Face, x, y int, s string, idx uint8) int {
 // TextFit draws s like Text, shortened with "…" to fit in maxW pixels.
 func (c *Canvas) TextFit(face font.Face, x, y, maxW int, s string, idx uint8) {
 	clip := image.Rect(x, c.Img.Bounds().Min.Y, x+maxW, c.Img.Bounds().Max.Y)
-	c.drawText(face, x, y, fitText(face, s, maxW), idx, clip)
+	c.drawText(face, x, y, FitText(face, s, maxW), idx, clip)
 }
 
 func (c *Canvas) drawText(face font.Face, x, y int, s string, idx uint8, clip image.Rectangle) int {
@@ -72,8 +72,8 @@ func textWidth(face font.Face, s string) int {
 	return font.MeasureString(face, s).Ceil()
 }
 
-// fitText shortens s with a trailing "…" until it is at most maxW wide.
-func fitText(face font.Face, s string, maxW int) string {
+// FitText shortens s with a trailing "…" until it is at most maxW wide.
+func FitText(face font.Face, s string, maxW int) string {
 	if textWidth(face, s) <= maxW {
 		return s
 	}

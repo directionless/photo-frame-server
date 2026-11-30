@@ -37,14 +37,14 @@ func TestTextNoAntialias(t *testing.T) {
 func TestFitText(t *testing.T) {
 	face := Faces(24, false)
 	long := strings.Repeat("Dentist appointment ", 10)
-	got := fitText(face, long, 300)
+	got := FitText(face, long, 300)
 	if !strings.HasSuffix(got, "…") {
-		t.Errorf("fitText = %q, want trailing …", got)
+		t.Errorf("FitText = %q, want trailing …", got)
 	}
 	if w := textWidth(face, got); w > 300 {
 		t.Errorf("fitted width %d > 300", w)
 	}
-	if short := fitText(face, "Lunch", 300); short != "Lunch" {
+	if short := FitText(face, "Lunch", 300); short != "Lunch" {
 		t.Errorf("short text changed to %q", short)
 	}
 }
