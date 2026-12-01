@@ -2,6 +2,7 @@ package photos
 
 import (
 	"image"
+	"slices"
 	"testing"
 )
 
@@ -231,5 +232,30 @@ func TestLayoutString(t *testing.T) {
 		if l.String() != want {
 			t.Errorf("%d = %q, want %q", l, l.String(), want)
 		}
+	}
+}
+
+func TestScreensFromPartnerPosition(t *testing.T) {
+	list := []Photo{
+		shaped("l1", landscape), shaped("l2", landscape), shaped("l3", landscape),
+		shaped("p1", portrait), shaped("p2", portrait),
+	}
+	seed := seedWithPortraitsAtEnds(t, list)
+	all := Screens(list, seed, 0, wideFrame, MisfitPair, 8)
+	if len(all) != 8 || all[0].Layout != Pair {
+		t.Fatalf("got %+v, want eight screens starting with a pair", all)
+	}
+	order := Pick(list, seed, 0)
+	partner := slices.IndexFunc(order, func(p Photo) bool { return p.Name == all[0].Photos[1].Name })
+	i := slices.IndexFunc(all, func(s Screen) bool { return s.Pos > uint32(partner) })
+	got := Screens(list, seed, uint32(partner), wideFrame, MisfitPair, 1)
+	if i < 0 || len(got) != 1 || got[0].Pos != all[i].Pos {
+		t.Errorf("from partner at %d got %+v, want the next screen start (index %d of %+v)", partner, got, i, all)
+	}
+}
+
+func TestLayoutStringUnknown(t *testing.T) {
+	if got := Layout(9).String(); got != "layout(9)" {
+		t.Errorf("unknown layout is %q", got)
 	}
 }

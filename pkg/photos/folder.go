@@ -147,6 +147,7 @@ func (f *Folder) List(context.Context) ([]Photo, error) {
 			size, herr = readHeader(p)
 			took += time.Since(t0)
 			if herr != nil {
+				reads--
 				// Not remembered, so the next listing tries again.
 				slog.Debug("can't read photo size", "folder", f.root, "path", p, "err", herr)
 				size = image.Point{}

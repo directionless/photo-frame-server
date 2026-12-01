@@ -19,6 +19,7 @@ import (
 	"golang.org/x/image/bmp"
 
 	"github.com/directionless/photo-frame-server/pkg/calendar"
+	"github.com/directionless/photo-frame-server/pkg/chyron"
 	"github.com/directionless/photo-frame-server/pkg/device"
 	"github.com/directionless/photo-frame-server/pkg/metrics"
 	"github.com/directionless/photo-frame-server/pkg/mode"
@@ -185,6 +186,9 @@ func TestRenderSkipsBadPhoto(t *testing.T) {
 	// Find a position whose first pick is the bad file.
 	var st mode.State
 	for seed := uint32(1); ; seed++ {
+		if seed > 1000 {
+			t.Fatal("no seed picks the bad file first")
+		}
 		if photos.Pick(list, seed, 0)[0].Name == "bad.jpg" {
 			st = mode.State{Mode: mode.Photo, Seed: seed, ListHash: h, Valid: true}
 			break
@@ -695,12 +699,52 @@ func TestRenderPhotoPosIsStable(t *testing.T) {
 	dir := writeFiles(t, files)
 	f := newFrame(t, dir, nil)
 	f.Misfit = photos.MisfitPair
-	_, h := listing(t, dir)
-	st := mode.State{Mode: mode.Photo, Seed: 5, Pos: 1, ListHash: mixOrientation(h, image.Pt(800, 480)), Valid: true}
+	list, h := listing(t, dir)
+	size := image.Pt(800, 480)
+	// Find a seed whose first pair's partner sits at a position that starts
+	// no screen, and start there.
+	var st mode.State
+	for seed := uint32(1); ; seed++ {
+		if seed > 1000 {
+			t.Fatal("no seed puts a pair's partner after its first photo")
+		}
+		s := photos.Screens(list, seed, 0, size, photos.MisfitPair, 1)
+		if len(s) != 1 || s[0].Layout != photos.Pair {
+			continue
+		}
+		order := photos.Pick(list, seed, 0)
+		j := slices.IndexFunc(order, func(p photos.Photo) bool { return p.Name == s[0].Photos[1].Name })
+		if j > 0 {
+			st = mode.State{Mode: mode.Photo, Seed: seed, Pos: uint32(j), ListHash: mixOrientation(h, size), Valid: true}
+			break
+		}
+	}
+	start := st.Pos
 	out1, st1 := Render(context.Background(), f, st, at(14, 0), false)
+	if st1.Pos <= start || st1.Seed != st.Seed {
+		t.Fatalf("from partner position %d got position %d (seed %d, was %d), want a later screen", start, st1.Pos, st1.Seed, st.Seed)
+	}
 	out2, st2 := Render(context.Background(), f, st1, at(14, 5), false)
-	if out1.Content != out2.Content || st1.Pos != st2.Pos || st1.Seed != 5 || st1.Pos < 1 {
-		t.Errorf("render at %d then %d (seed %d), content %x then %x", st1.Pos, st2.Pos, st1.Seed, out1.Content, out2.Content)
+	if out1.Content != out2.Content || st1.Pos != st2.Pos || st2.Seed != st.Seed {
+		t.Errorf("render at %d then %d, content %x then %x", st1.Pos, st2.Pos, out1.Content, out2.Content)
+	}
+}
+
+func TestRenderChyronOffLooksUpNothing(t *testing.T) {
+	lookups := 0
+	defer func(old func(time.Time, *photos.GPS, string) chyron.Label) { newLabel = old }(newLabel)
+	newLabel = func(t time.Time, g *photos.GPS, home string) chyron.Label {
+		lookups++
+		return chyron.NewLabel(t, g, home)
+	}
+	body := exifPhoto(t, "2025:12:29 13:47:16", true)
+	renderChyron(t, newBytesSource(body, time.Time{}), false)
+	if lookups != 0 {
+		t.Errorf("chyron off built %d labels, want none", lookups)
+	}
+	renderChyron(t, newBytesSource(body, time.Time{}), true)
+	if lookups == 0 {
+		t.Error("chyron on built no label")
 	}
 }
 
@@ -716,6 +760,9 @@ func TestRenderPairFailedPhotoSkipsPair(t *testing.T) {
 	var st mode.State
 	var screens []photos.Screen
 	for seed := uint32(1); ; seed++ {
+		if seed > 1000 {
+			t.Fatal("no seed puts the bad photo first in a pair")
+		}
 		screens = photos.Screens(list, seed, 0, size, photos.MisfitPair, 2)
 		if len(screens) == 2 && slices.ContainsFunc(screens[0].Photos, func(p photos.Photo) bool { return p.Name == "b.jpg" }) {
 			st = mode.State{Mode: mode.Photo, Seed: seed, ListHash: h, Valid: true}

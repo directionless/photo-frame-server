@@ -122,6 +122,9 @@ func TestPrefetchUnusedWhenSetChanges(t *testing.T) {
 	l2, h2 := photoListing(t, newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg", "d.jpg"))
 	var seed uint32
 	for seed = 1; ; seed++ {
+		if seed > 1000 {
+			t.Fatal("no seed gives a differing pick")
+		}
 		s1 := reseed(seed, h1)
 		if photos.Pick(l1, s1, 1)[0].Name != photos.Pick(l2, reseed(s1, h2), 0)[0].Name {
 			break

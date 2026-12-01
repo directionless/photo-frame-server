@@ -1,6 +1,7 @@
 package photos
 
 import (
+	"fmt"
 	"image"
 	"math"
 )
@@ -27,7 +28,7 @@ func (l Layout) String() string {
 	case Pair:
 		return "pair"
 	}
-	return "cover"
+	return fmt.Sprintf("layout(%d)", int(l))
 }
 
 // Screen is what a frame shows at one time.

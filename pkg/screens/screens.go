@@ -30,8 +30,13 @@ import (
 	"github.com/directionless/photo-frame-server/pkg/render"
 )
 
-// maxTries is how many photos Render tries before giving up on the pool.
+// maxTries is how many screens Render tries before giving up on the pool;
+// it is applied as min(maxTries, len(list)).
 const maxTries = 5
+
+// newLabel builds a chyron label. It is a variable so tests can see whether
+// a render looked up places.
+var newLabel = chyron.NewLabel
 
 // Frame is everything needed to draw for one configured frame.
 type Frame struct {
@@ -304,11 +309,14 @@ func (f *Frame) preparePhoto(ctx context.Context, p photos.Photo, size image.Poi
 	if err != nil {
 		return nil, chyron.Label{}, &stageError{metrics.StageDecode, err}
 	}
+	if !f.Chyron {
+		return img, chyron.Label{}, nil // nothing is parsed or looked up
+	}
 	taken := meta.Taken
 	if taken.IsZero() {
 		taken = p.Taken
 	}
-	return img, chyron.NewLabel(taken, meta.GPS, f.Country), nil
+	return img, newLabel(taken, meta.GPS, f.Country), nil
 }
 
 func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time, size image.Point, portrait bool) Output {
