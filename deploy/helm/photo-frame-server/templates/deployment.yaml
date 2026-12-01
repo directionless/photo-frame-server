@@ -1,5 +1,8 @@
 {{- $cm := .Values.existingConfigMap }}
-{{- $configKey := ternary $cm.key "config.yaml" (not (empty $cm.name)) }}
+{{- $configKey := ternary ($cm.key | default "config.yaml") "config.yaml" (not (empty $cm.name)) }}
+{{- if and (not $cm.name) (hasKey .Values.podAnnotations "checksum/config") }}
+{{- fail "podAnnotations: checksum/config is set by the chart; remove it (or use existingConfigMap and set your own)" }}
+{{- end }}
 {{- $secret := .Values.secrets.existingSecret }}
 {{- $cache := .Values.photoCache }}
 {{- if and $cache.dir (le (int $cache.sizeMB) 0) }}

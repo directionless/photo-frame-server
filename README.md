@@ -192,7 +192,9 @@ photoVolumes:      # mounted read-only at the paths the config uses
 
 Changing `config` rolls the pod. To manage the ConfigMap yourself instead,
 set `existingConfigMap.name` (and `existingConfigMap.key`, default
-`config.yaml`).
+`config.yaml`). The chart can't see changes to a ConfigMap it doesn't render,
+so editing yours doesn't restart the pod: run `kubectl rollout restart`, or
+set your own `checksum/config` in `podAnnotations`.
 
 The chart mounts the whole Secret at `/etc/photo-frame-server/secrets` and
 passes it as `-secrets-dir`. Create it however you like; with

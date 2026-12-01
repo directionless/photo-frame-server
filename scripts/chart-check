@@ -42,6 +42,15 @@ lacks '^kind: ConfigMap'
 lacks 'checksum/config'
 want 'name: mine'
 
+out=$(helm template t "$chart" -f "$values" --set existingConfigMap.name=mine --set existingConfigMap.key=)
+want '- /etc/photo-frame-server/config/config.yaml'
+
+# A checksum/config in podAnnotations is an error, not a duplicate key.
+if helm template t "$chart" -f "$values" --set-string 'podAnnotations.checksum/config=x' >/dev/null 2>&1; then
+	echo "chart-check: podAnnotations with checksum/config rendered; want an error" >&2
+	fail=1
+fi
+
 out=$(helm template t "$chart" --set-json 'config={"frames":{}}')
 lacks 'secrets-dir'
 
