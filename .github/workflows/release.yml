@@ -4,9 +4,11 @@
 # The binaries come from `make dist`, the same as a local build. The image
 # packs those same linux binaries and is pushed to GHCR before the release is
 # published, as is the Helm chart, as an OCI chart at
-# ghcr.io/<owner>/charts/photo-frame-server, versioned from the tag. The release is created as a draft, every asset is uploaded, and
-# only then is it published: with immutable releases turned on for the
-# repository, publishing is what locks the tag and its assets.
+# ghcr.io/<owner>/charts/photo-frame-server, versioned from the tag; the same
+# chart .tgz is also attached to the release. The release is created as a
+# draft, every asset is uploaded, and only then is it published: with
+# immutable releases turned on for the repository, publishing is what locks
+# the tag and its assets.
 name: release
 
 on:
@@ -108,6 +110,6 @@ jobs:
         run: |
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$TAG" dist/* config.example.yaml \
+          gh release create "$TAG" dist/* config.example.yaml "$RUNNER_TEMP"/chart/*.tgz \
             --verify-tag --draft --generate-notes --title "$TAG" $prerelease
           gh release edit "$TAG" --draft=false

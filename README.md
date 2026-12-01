@@ -157,6 +157,13 @@ Secret with its secrets:
 helm install photo-frames oci://ghcr.io/directionless/charts/photo-frame-server --version X.Y.Z -f values.yaml
 ```
 
+The same chart is attached to each GitHub release, if you'd rather install
+from there:
+
+```bash
+helm install photo-frames https://github.com/directionless/photo-frame-server/releases/download/vX.Y.Z/photo-frame-server-X.Y.Z.tgz -f values.yaml
+```
+
 ```yaml
 # values.yaml
 config:            # the config file, as YAML; rendered into a ConfigMap
