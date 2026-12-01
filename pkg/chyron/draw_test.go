@@ -100,6 +100,32 @@ func TestDrawBarGeometry(t *testing.T) {
 	}
 }
 
+func TestDrawScaledOnSubImage(t *testing.T) {
+	t.Parallel()
+	label := Label{Date: "December 2025"}
+	img := grayImage(800, 480, 0.3)
+	orig := bytes.Clone(img.Pix)
+	sub := img.SubImage(image.Rect(403, 0, 800, 480)).(*image.RGBA)
+	DrawScaled(sub, label, 480)
+
+	barRows := 0
+	for y := 0; y < 480; y++ {
+		for x := 0; x < 800; x++ {
+			i := img.PixOffset(x, y)
+			same := bytes.Equal(img.Pix[i:i+4], orig[i:i+4])
+			if x < 403 && !same {
+				t.Fatalf("(%d,%d) outside the sub-image changed", x, y)
+			}
+			if x == 500 && !same {
+				barRows++
+			}
+		}
+	}
+	if barRows != 30 {
+		t.Errorf("bar is %d rows, want 30", barRows)
+	}
+}
+
 func TestStripLuma(t *testing.T) {
 	t.Parallel()
 	img := grayImage(100, 100, 0.5)

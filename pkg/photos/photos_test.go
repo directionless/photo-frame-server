@@ -344,6 +344,68 @@ func TestPrepareCovers(t *testing.T) {
 	}
 }
 
+// solidJPEG returns a w×h JPEG of one colour.
+func solidJPEG(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(img.Pix); i += 4 {
+		copy(img.Pix[i:], []byte{c.R, c.G, c.B, c.A})
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 100}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func isWhite(c color.Color) bool {
+	r, g, b, _ := c.RGBA()
+	return r>>8 > 250 && g>>8 > 250 && b>>8 > 250
+}
+
+func TestPrepareContainSquare(t *testing.T) {
+	body := solidJPEG(t, 100, 100, color.RGBA{255, 0, 0, 255})
+	img, _, err := PrepareContain(bytes.NewReader(body), image.Pt(800, 480))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds() != image.Rect(0, 0, 800, 480) {
+		t.Fatalf("size %v", img.Bounds())
+	}
+	if r, g, b, _ := img.At(400, 240).RGBA(); r>>8 < 240 || g>>8 > 15 || b>>8 > 15 {
+		t.Errorf("centre %d,%d,%d, want red", r>>8, g>>8, b>>8)
+	}
+	for _, x := range []int{100, 700} {
+		if !isWhite(img.At(x, 240)) {
+			t.Errorf("(%d,240) = %v, want white", x, img.At(x, 240))
+		}
+	}
+}
+
+func TestPrepareContainOrientation(t *testing.T) {
+	body := jpegWithOrientation(t, 40, 20, 6, binary.LittleEndian)
+	img, _, err := PrepareContain(bytes.NewReader(body), image.Pt(800, 480))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Displayed 20×40: 240×480 in the middle, white either side.
+	if !isWhite(img.At(200, 240)) || !isWhite(img.At(600, 240)) {
+		t.Error("want white beside a portrait photo")
+	}
+	if isWhite(img.At(400, 240)) {
+		t.Error("photo missing from the middle")
+	}
+}
+
+func TestPrepareContainRejectsHuge(t *testing.T) {
+	old := maxPixels
+	maxPixels = 100
+	defer func() { maxPixels = old }()
+	if _, _, err := PrepareContain(bytes.NewReader(jpegWithOrientation(t, 40, 20, 0, nil)), image.Pt(800, 480)); err == nil {
+		t.Error("oversized photo accepted")
+	}
+}
+
 // plainReader hides Seek and ReadAt, like a network body.
 type plainReader struct{ r io.Reader }
 
