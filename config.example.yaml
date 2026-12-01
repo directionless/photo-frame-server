@@ -1,7 +1,11 @@
 # photo-frame-server configuration.
 #
-# This file holds secrets (calendar URLs, frame tokens). Keep the real one out
-# of git: in Kubernetes, mount it from a Secret. This example uses placeholders.
+# Secret fields (frame tokens, iCloud album links, calendar URLs) take either
+# the value itself or a ref, {secret: NAME}, which names a file in the
+# directory given by -secrets-dir: one file per secret, its contents the value
+# (surrounding whitespace is trimmed). That keeps this file free of secrets, so
+# it can live in git or a ConfigMap; in Kubernetes, mount a Secret as the
+# directory. See secrets.example/ for the files this example refers to.
 
 # A directory, shared by all frames, that keeps finished images, and the most
 # it may use. Unset means no disk cache; the default size is 500 MB.
@@ -25,7 +29,7 @@ frames:
     device: reterminal-e1002
     # The frame's Access Token setting. The frame sends it as
     # "Authorization: Bearer <token>".
-    token: "replace-me-living-room-token"
+    token: {secret: LIVING_ROOM_TOKEN}
     # IANA time zone. Pushed to the frame; used for its schedule and the
     # calendar.
     timezone: America/New_York
@@ -36,9 +40,10 @@ frames:
     # "directory" (JPEG/PNG, subfolders included) or an "icloud" link.
     photos:
       - directory: /photos/family
-      # A public iCloud shared-album link. It is a secret, like the calendar
-      # URLs. iPhone HEIC photos in an album arrive as JPEG.
-      # - icloud: "https://www.icloud.com/sharedalbum/#REPLACE_ME"
+      # A public iCloud shared-album link
+      # (https://www.icloud.com/sharedalbum/#...). It is a secret, like the
+      # calendar URLs. iPhone HEIC photos in an album arrive as JPEG.
+      # - icloud: {secret: FAMILY_ALBUM_URL}
     # Draw each photo's date (month and year) and place on a bar along its
     # bottom edge. Place names come from the photo's GPS position, looked up
     # offline in a built-in city list; a missing date or place is left out, and
@@ -46,7 +51,7 @@ frames:
     chyron: true
     # Google Calendar "secret address in iCal format" URLs.
     calendars:
-      - "https://calendar.google.com/calendar/ical/replace-me/private-replace-me/basic.ics"
+      - {secret: FAMILY_CALENDAR_URL}
     # Optional. When the frame shows the calendar without a button press.
     calendar_schedule:
       - days: "1-5"     # day of week, the photo_schedule syntax: 0 and 7 are Sunday
@@ -57,6 +62,7 @@ frames:
   office:
     type: esp32-photoframe
     device: reterminal-e1002
+    # A plain value works too, for a config that isn't shared.
     token: "replace-me-office-token"
     timezone: America/New_York
     # Daily at 07:00.
@@ -64,4 +70,4 @@ frames:
     photos:
       - directory: /photos/art
     calendars:
-      - "https://calendar.google.com/calendar/ical/replace-me/private-replace-me/basic.ics"
+      - {secret: FAMILY_CALENDAR_URL}

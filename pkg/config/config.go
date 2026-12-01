@@ -39,6 +39,9 @@ type Config struct {
 	PhotoCacheDir string `yaml:"photo_cache_dir"`
 	// PhotoCacheMaxMB bounds that cache. 0 means 500 after Load.
 	PhotoCacheMaxMB int `yaml:"photo_cache_max_mb"`
+
+	secretsDir string            // where refs are read from
+	refs       map[string]string // ref name -> value read at Load
 }
 
 // DefaultPhotoCacheMaxMB is the photo cache size when none is configured.
@@ -52,7 +55,7 @@ var iCloudToken = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // Directory or ICloud is set.
 type PhotoSource struct {
 	Directory string `yaml:"directory"`
-	ICloud    string `yaml:"icloud"`
+	ICloud    Secret `yaml:"icloud"`
 
 	token string // set by validation
 }
@@ -62,15 +65,15 @@ func (p PhotoSource) ICloudToken() string { return p.token }
 
 func (p *PhotoSource) validate() error {
 	switch {
-	case p.Directory == "" && p.ICloud == "":
+	case p.Directory == "" && p.ICloud.Value == "":
 		return errors.New("needs a directory or an icloud link")
-	case p.Directory != "" && p.ICloud != "":
+	case p.Directory != "" && p.ICloud.Value != "":
 		return errors.New("has both directory and icloud; use one entry for each")
 	case p.Directory != "":
 		return nil
 	}
 	// Never put the link or its token in an error: it is a secret.
-	tok, ok := strings.CutPrefix(p.ICloud, iCloudPrefix)
+	tok, ok := strings.CutPrefix(p.ICloud.Value, iCloudPrefix)
 	if !ok {
 		return fmt.Errorf("icloud must be a public shared-album link starting %s", iCloudPrefix)
 	}
@@ -136,11 +139,11 @@ func (c CalendarSlot) parse() (mode.Slot, error) {
 type Frame struct {
 	Type          string        `yaml:"type"`
 	Device        string        `yaml:"device"`
-	Token         string        `yaml:"token"`
+	Token         Secret        `yaml:"token"`
 	Timezone      string        `yaml:"timezone"`
 	PhotoSchedule []string      `yaml:"photo_schedule"`
 	Photos        []PhotoSource `yaml:"photos"`
-	Calendars     []string      `yaml:"calendars"`
+	Calendars     []Secret      `yaml:"calendars"`
 	Chyron        bool          `yaml:"chyron"` // draw each photo's date and place on it
 
 	// CalendarSchedule is when the frame shows the calendar on its own.
@@ -149,6 +152,15 @@ type Frame struct {
 	loc   *time.Location
 	posix string
 	slots []mode.Slot
+}
+
+// CalendarURLs is Calendars' values, in order.
+func (f Frame) CalendarURLs() []string {
+	urls := make([]string, len(f.Calendars))
+	for i, c := range f.Calendars {
+		urls[i] = c.Value
+	}
+	return urls
 }
 
 // Slots is CalendarSchedule, parsed. Set by Load.
@@ -160,15 +172,17 @@ func (f Frame) Location() *time.Location { return f.loc }
 // POSIXTimezone is the frame's time zone as a POSIX TZ rule. Set by Load.
 func (f Frame) POSIXTimezone() string { return f.posix }
 
-// Load reads, decodes and validates the config file at path.
-func Load(path string) (*Config, error) {
+// Load reads, decodes and validates the config file at path. Secret refs,
+// {secret: NAME}, are read from files in secretsDir, which may be empty for a
+// config without refs.
+func Load(path, secretsDir string) (*Config, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
-	var c Config
+	c := Config{secretsDir: secretsDir}
 	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -191,6 +205,9 @@ func Load(path string) (*Config, error) {
 	sort.Strings(names)
 	for _, n := range names {
 		f := c.Frames[n]
+		if err := c.resolveFrame(n, &f); err != nil {
+			return nil, fmt.Errorf("config %s: %w", path, err)
+		}
 		if err := f.validate(n); err != nil {
 			return nil, fmt.Errorf("config %s: frames.%s: %w", path, n, err)
 		}
@@ -209,7 +226,7 @@ func (f *Frame) validate(name string) error {
 	if _, ok := device.Lookup(f.Device); !ok {
 		return fmt.Errorf("device %q is unknown", f.Device)
 	}
-	if f.Token == "" {
+	if f.Token.Value == "" {
 		return errors.New("token is required")
 	}
 	if f.Timezone == "" {

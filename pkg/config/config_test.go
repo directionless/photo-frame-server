@@ -11,7 +11,7 @@ import (
 )
 
 func TestLoadExample(t *testing.T) {
-	c, err := Load("../../config.example.yaml")
+	c, err := Load("../../config.example.yaml", "../../secrets.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ frames:
 `
 
 func TestLoadDefaults(t *testing.T) {
-	c, err := Load(write(t, good))
+	c, err := Load(write(t, good), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestLoadErrors(t *testing.T) {
 				}
 				body = strings.Replace(good, c.old, c.new, 1)
 			}
-			_, err := Load(write(t, body))
+			_, err := Load(write(t, body), "")
 			if err == nil {
 				t.Fatal("Load ok, want error")
 			}
@@ -133,14 +133,14 @@ func TestLoadErrors(t *testing.T) {
 }
 
 func TestLoadNegativeCacheSize(t *testing.T) {
-	_, err := Load(write(t, "photo_cache_max_mb: -1\n"+good))
+	_, err := Load(write(t, "photo_cache_max_mb: -1\n"+good), "")
 	if err == nil || !strings.Contains(err.Error(), "photo_cache_max_mb") {
 		t.Errorf("negative photo_cache_max_mb: err = %v", err)
 	}
 }
 
 func TestLoadNoFrames(t *testing.T) {
-	if _, err := Load(write(t, "listen: \":9000\"\n")); err == nil {
+	if _, err := Load(write(t, "listen: \":9000\"\n"), ""); err == nil {
 		t.Error("Load with no frames ok, want error")
 	}
 }
@@ -155,14 +155,14 @@ func write(t *testing.T, body string) string {
 }
 
 func TestLoadChyron(t *testing.T) {
-	c, err := Load(write(t, good))
+	c, err := Load(write(t, good), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Frames["den"].Chyron {
 		t.Error("chyron is on by default")
 	}
-	c, err = Load(write(t, good+"    chyron: true\n"))
+	c, err = Load(write(t, good+"    chyron: true\n"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestLoadCalendarSchedule(t *testing.T) {
 	body := good + "    calendar_schedule:\n" +
 		slot(`"1-5"`, "06:30", "08:30", "today") +
 		slot(`"1-5"`, "08:30", "09:00", "week")
-	c, err := Load(write(t, body))
+	c, err := Load(write(t, body), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestLoadCalendarSchedule(t *testing.T) {
 }
 
 func TestLoadNoCalendarSchedule(t *testing.T) {
-	c, err := Load(write(t, good))
+	c, err := Load(write(t, good), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -52,7 +52,7 @@ frames:
 
 func server(t *testing.T, emulator bool) *httptest.Server {
 	t.Helper()
-	cfg, err := config.Load(writeConfig(t, emulator, "America/New_York"))
+	cfg, err := config.Load(writeConfig(t, emulator, "America/New_York"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestEmulatorMount(t *testing.T) {
 
 func TestCheckConfig(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := run([]string{"-config", "../../config.example.yaml", "-check-config"}, &out, &errOut); code != 0 {
+	if code := run([]string{"-config", "../../config.example.yaml", "-secrets-dir", "../../secrets.example", "-check-config"}, &out, &errOut); code != 0 {
 		t.Errorf("example config: exit %d, %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), "config ok") {
@@ -161,13 +161,13 @@ func TestOverrideCache(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	if code := run([]string{"-config", "../../config.example.yaml", "-check-config", "-photo-cache-max-mb", "-5"}, &out, &errOut); code != 2 {
+	if code := run([]string{"-config", "../../config.example.yaml", "-secrets-dir", "../../secrets.example", "-check-config", "-photo-cache-max-mb", "-5"}, &out, &errOut); code != 2 {
 		t.Errorf("negative -photo-cache-max-mb: exit %d, want 2", code)
 	}
 }
 
 func TestDebugLogging(t *testing.T) {
-	cfg, err := config.Load(writeConfig(t, false, "America/New_York"))
+	cfg, err := config.Load(writeConfig(t, false, "America/New_York"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestDebugLogging(t *testing.T) {
 		}
 	}
 	var out, errOut bytes.Buffer
-	if code := run([]string{"-debug", "-config", "../../config.example.yaml", "-check-config"}, &out, &errOut); code != 0 {
+	if code := run([]string{"-debug", "-config", "../../config.example.yaml", "-secrets-dir", "../../secrets.example", "-check-config"}, &out, &errOut); code != 0 {
 		t.Errorf("-debug: exit %d, %s", code, errOut.String())
 	}
 }
@@ -252,7 +252,7 @@ frames:
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(p)
+	cfg, err := config.Load(p, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestPhotoCacheShared(t *testing.T) {
 }
 
 func TestPhotoCacheUnusable(t *testing.T) {
-	cfg, err := config.Load(writeConfig(t, false, "America/New_York"))
+	cfg, err := config.Load(writeConfig(t, false, "America/New_York"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestFrameChyronAndCountry(t *testing.T) {
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(p)
+	cfg, err := config.Load(p, "")
 	if err != nil {
 		t.Fatal(err)
 	}

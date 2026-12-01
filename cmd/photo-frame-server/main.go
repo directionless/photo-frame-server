@@ -42,6 +42,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("photo-frame-server", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "path to the YAML config file (required)")
+	secretsDir := fs.String("secrets-dir", "", "directory of secret files, one per key, that the config's {secret: NAME} refs name")
 	check := fs.Bool("check-config", false, "validate the config and exit")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	debug := fs.Bool("debug", false, "log every HTTP request and response, headers included, and each frame's decoded state (not for production)")
@@ -66,7 +67,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	cfg, err := config.Load(*cfgPath)
+	cfg, err := config.Load(*cfgPath, *secretsDir)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -160,7 +161,7 @@ type photoSources struct {
 // source returns the source for e. label says where e is configured; an album
 // shared by several frames keeps the label of the first.
 func (ps *photoSources) source(e config.PhotoSource, label string) photos.Source {
-	if e.ICloud != "" {
+	if e.ICloud.Value != "" {
 		token := e.ICloudToken()
 		if ps.albums == nil {
 			ps.albums = map[string]*photos.ICloudAlbum{}
@@ -218,9 +219,10 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 		}
 		var src *calendar.Source
 		if len(fc.Calendars) > 0 {
-			key := fc.Location().String() + "\n" + strings.Join(fc.Calendars, "\n")
+			urls := fc.CalendarURLs()
+			key := fc.Location().String() + "\n" + strings.Join(urls, "\n")
 			if src = sources[key]; src == nil {
-				src = calendar.NewSource(fc.Calendars, fc.Location(), client)
+				src = calendar.NewSource(urls, fc.Location(), client)
 				sources[key] = src
 			}
 		}
@@ -243,7 +245,7 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 			Chyron:   fc.Chyron,
 			Country:  country,
 		}
-		tokens[name] = fc.Token
+		tokens[name] = fc.Token.Value
 		metrics.InitFrame(name)
 	}
 	return frames, tokens, nil
