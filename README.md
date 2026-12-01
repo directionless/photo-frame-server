@@ -5,7 +5,8 @@ switches to a calendar when you press the frame's button:
 
 - **Photos** change on a schedule (hourly, daily, or any cron rules), in a
   shuffled order that shows every photo before repeating.
-- **Button**: photo → today's schedule → the week → back to photos.
+- **Button**: photo → today's schedule → the week → the next photo. With
+  only one button, pressing all the way round is how you skip a photo.
 - **Scheduled calendar**: frames can also show the calendar by themselves at
   set times, without a press (`calendar_schedule`, below).
 - **After 5 minutes** without a press, the frame returns to the photo it was

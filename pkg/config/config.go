@@ -173,6 +173,11 @@ func (f Frame) Slots() []mode.Slot { return f.slots }
 // MisfitMode is Misfit, parsed. Set by Load.
 func (f Frame) MisfitMode() photos.Misfit { return f.misfitMode }
 
+// CycleAdvances is whether pressing through the button cycle (week → photo)
+// moves on to the next photo. It follows the firmware: esp32-photoframe has
+// a single button, so that press is the only way to skip a photo.
+func (f Frame) CycleAdvances() bool { return f.Type == TypeESP32PhotoFrame }
+
 // Location is the frame's time zone. Set by Load.
 func (f Frame) Location() *time.Location { return f.loc }
 

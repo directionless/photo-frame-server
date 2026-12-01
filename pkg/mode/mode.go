@@ -1,5 +1,6 @@
 // Package mode is the frame's screen cycle: photo → today → week → photo on
-// each button press, back to photo 5 minutes after the last press, and a
+// each button press (optionally the next photo; see Want.CycleAdvances),
+// back to the same photo 5 minutes after the last press, and a
 // calendar view during each scheduled slot. It is pure logic; the state
 // travels in the frame's ETag (see etag.go).
 package mode
@@ -81,6 +82,12 @@ type Want struct {
 	PhotoSchedule []string
 	Loc           *time.Location // the same zone, for formatting rules
 	Slots         []Slot         // scheduled calendar views
+
+	// CycleAdvances makes a press that ends the cycle (week → photo) move on
+	// to the next photo, so one button can skip a photo. The timeout still
+	// brings the same photo back. For firmware with a single button; one
+	// with a separate skip button would leave it off.
+	CycleAdvances bool
 }
 
 // Slot is a scheduled calendar view: on the given days, from From up to (not
@@ -125,7 +132,8 @@ type Decision struct {
 //
 //   - Button: photo → today → week → photo, a slot's screen counting as its
 //     view. Entering today/week sets the timeout to 5 minutes from now,
-//     rounded up to the minute; entering photo clears it. The screen is no
+//     rounded up to the minute; entering photo clears it, and with
+//     CycleAdvances moves on to the next photo. The screen is no
 //     longer a slot's, and a slot active now is dismissed until its end.
 //   - A timer wake or first contact with a slot live: the slot's view, with
 //     Slot set and no timeout.
@@ -147,6 +155,8 @@ type Decision struct {
 //   - A tick in photo advances to the next photo (Pos+1). A tick on a
 //     calendar screen sets Pending instead, and returning to photo applies
 //     it, once, however many ticks there were.
+//   - With CycleAdvances, a press back to photo advances it once, counting
+//     a pending advance as that one.
 //   - Otherwise returning to photo keeps Pos, so the photo from before the
 //     calendar comes back. Button presses never change Pos.
 //   - The next wake (see nextWake) is pushed as an exact rule after the photo
@@ -234,6 +244,9 @@ func transition(prev State, t triggers, now time.Time, w Want) State {
 		}
 		s.Mode = (s.Mode + 1) % numModes
 		if s.Mode == Photo {
+			if w.CycleAdvances {
+				s.Pending = true
+			}
 			s = toPhoto(s)
 		} else {
 			s.TimeoutAt = ceilMinute(now.Add(Timeout))
