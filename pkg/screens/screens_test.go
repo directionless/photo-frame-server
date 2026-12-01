@@ -245,6 +245,9 @@ func TestCalendarContent(t *testing.T) {
 	if b := calendarContent(st, false, at(14, 58), evs, "Calendar unavailable"); a == b {
 		t.Error("content unchanged with a note")
 	}
+	if early, soon := calendarContent(st, false, at(13, 29), evs, ""), calendarContent(st, false, at(13, 30), evs, ""); early == soon {
+		t.Error("content unchanged when an event came within the highlight window")
+	}
 }
 
 func TestFolderChangeReseeds(t *testing.T) {

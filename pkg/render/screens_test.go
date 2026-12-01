@@ -243,3 +243,77 @@ func countEnded(evs []calendar.Event, now time.Time) int {
 	}
 	return n
 }
+
+func TestHighlightWindow(t *testing.T) {
+	now := d(29, 10, 0)
+	cases := []struct {
+		name       string
+		start, end time.Time
+		want       bool
+	}{
+		{"in progress", d(29, 9, 30), d(29, 10, 30), true},
+		{"started yesterday", d(28, 20, 0), d(29, 11, 0), true},
+		{"starts now", now, d(29, 11, 0), true},
+		{"starts in 2h", now.Add(HighlightLead), d(29, 13, 0), true},
+		{"starts just past 2h", now.Add(HighlightLead + time.Minute), d(29, 13, 0), false},
+		{"later today", d(29, 16, 20), d(29, 17, 0), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := CalendarView{Now: now, Events: []calendar.Event{{Title: "E", Start: c.start, End: c.end}}}
+			items := todayItems(v)
+			if len(items) != 1 || items[0].Highlight != c.want {
+				t.Errorf("items %+v, want Highlight=%v", items, c.want)
+			}
+		})
+	}
+}
+
+func TestHighlightOnlyFirst(t *testing.T) {
+	v := CalendarView{Now: d(29, 10, 0), Events: []calendar.Event{
+		{Title: "Done", Start: d(29, 8, 0), End: d(29, 9, 0)},
+		{Title: "Soon", Start: d(29, 10, 30), End: d(29, 11, 0)},
+		{Title: "Also soon", Start: d(29, 11, 0), End: d(29, 11, 30)},
+	}}
+	var got []bool
+	for _, it := range todayItems(v) {
+		got = append(got, it.Highlight)
+	}
+	if want := []bool{false, true, false}; !slices.Equal(got, want) {
+		t.Errorf("Highlight = %v, want %v", got, want)
+	}
+}
+
+// count returns how many pixels of img are palette index i.
+func count(img *image.Paletted, i uint8) int {
+	n := 0
+	for _, p := range img.Pix {
+		if p == i {
+			n++
+		}
+	}
+	return n
+}
+
+func TestColorRoles(t *testing.T) {
+	soon := CalendarView{Now: d(29, 10, 0), Events: []calendar.Event{{Title: "Soon", Start: d(29, 10, 30), End: d(29, 11, 0)}}}
+	for _, s := range []struct {
+		name string
+		fn   func(CalendarView, image.Point, Palette) *image.Paletted
+	}{{"today", Today}, {"week", Week}} {
+		t.Run(s.name, func(t *testing.T) {
+			img := s.fn(soon, image.Pt(800, 480), Spectra6)
+			if count(img, Blue) == 0 {
+				t.Error("no blue highlight")
+			}
+			if count(img, Red) != 0 {
+				t.Error("red drawn with nothing wrong")
+			}
+			bad := soon
+			bad.Note = "Calendar unavailable"
+			if count(s.fn(bad, image.Pt(800, 480), Spectra6), Red) == 0 {
+				t.Error("note not drawn in red")
+			}
+		})
+	}
+}

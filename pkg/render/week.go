@@ -46,7 +46,7 @@ func Week(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 		if landscape {
 			x0, x1 := i*size.X/7, (i+1)*size.X/7
 			if i == 0 {
-				c.Rect(image.Rect(x0, 0, x1, weekHeaderH), pal.Accent)
+				c.Rect(image.Rect(x0, 0, x1, weekHeaderH), pal.Highlight)
 				ink = White
 			} else {
 				c.Rect(image.Rect(x0, weekHeaderH-2, x1, weekHeaderH), Black)
@@ -57,7 +57,7 @@ func Week(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 		} else {
 			y0, y1 := i*bodyH/7, (i+1)*bodyH/7
 			if i == 0 {
-				c.Rect(image.Rect(0, y0, weekLabelW, y1), pal.Accent)
+				c.Rect(image.Rect(0, y0, weekLabelW, y1), pal.Highlight)
 				ink = White
 			} else {
 				c.Rect(image.Rect(0, y0, size.X, y0+1), Black)
@@ -74,7 +74,7 @@ func Week(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 	c.Rect(image.Rect(0, bodyH, size.X, bodyH+1), Black)
 	c.Text(ff, size.X-weekPad-textWidth(ff, upd), size.Y-7, upd, Black)
 	if v.Note != "" {
-		c.TextFit(Faces(16, true), weekPad, size.Y-7, size.X/2, v.Note, pal.Accent)
+		c.TextFit(Faces(16, true), weekPad, size.Y-7, size.X/2, v.Note, pal.Alert)
 	}
 	return c.Img
 }

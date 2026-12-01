@@ -253,14 +253,15 @@ func bmpOutput(img image.Image, content [4]byte) Output {
 }
 
 // calendarContent identifies a calendar screen by what it shows: mode,
-// orientation, date, note, and each event with whether it has started and
-// ended. The clock itself is left out, so an unchanged calendar can be a 304.
+// orientation, date, note, and each event with whether it is soon enough to
+// highlight, has started and has ended. The clock itself is left out, so an
+// unchanged calendar can be a 304.
 func calendarContent(st mode.State, portrait bool, now time.Time, evs []calendar.Event, note string) [4]byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "%d|%v|%s|%s\n", st.Mode, portrait, now.Format("2006-01-02"), note)
 	for _, e := range evs {
-		fmt.Fprintf(&b, "%s|%d|%d|%v|%v|%v\n", e.Title, e.Start.Unix(), e.End.Unix(), e.AllDay,
-			!now.Before(e.Start), !e.End.After(now))
+		fmt.Fprintf(&b, "%s|%d|%d|%v|%v|%v|%v\n", e.Title, e.Start.Unix(), e.End.Unix(), e.AllDay,
+			render.Soon(e, now), !now.Before(e.Start), !e.End.After(now))
 	}
 	return hashOf(b.Bytes())
 }

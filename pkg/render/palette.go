@@ -8,9 +8,13 @@ import "image/color"
 type Palette struct {
 	Name   string
 	Colors color.Palette
-	// Accent is the index used for emphasis: red where the panel has it,
-	// black otherwise.
-	Accent uint8
+	// Highlight is the index for what's happening now or soon, and today on
+	// the week view: blue where the panel has it, black otherwise.
+	Highlight uint8
+	// Alert is the index for a problem, such as a calendar that couldn't be
+	// fetched: red where the panel has it, black otherwise. Kept apart from
+	// Highlight so that red only ever means something is wrong.
+	Alert uint8
 }
 
 // Indexes into Spectra6.Colors.
@@ -35,7 +39,8 @@ var Spectra6 = Palette{
 		color.RGBA{0, 0, 255, 255},
 		color.RGBA{0, 255, 0, 255},
 	},
-	Accent: Red,
+	Highlight: Blue,
+	Alert:     Red,
 }
 
 // Mono is black and white only.
@@ -45,5 +50,6 @@ var Mono = Palette{
 		color.RGBA{0, 0, 0, 255},
 		color.RGBA{255, 255, 255, 255},
 	},
-	Accent: Black,
+	Highlight: Black,
+	Alert:     Black,
 }

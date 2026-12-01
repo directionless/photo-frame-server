@@ -28,9 +28,21 @@ const (
 	todayNoteH     = 32
 )
 
+// HighlightLead is how far ahead an event is highlighted: one starting later
+// than this isn't marked yet, so the screen isn't pointing at the evening
+// first thing in the morning.
+const HighlightLead = 2 * time.Hour
+
+// Soon reports whether e has started or starts within HighlightLead of now.
+// The day view highlights the first timed event that is Soon and hasn't
+// ended.
+func Soon(e calendar.Event, now time.Time) bool {
+	return !e.Start.After(now.Add(HighlightLead))
+}
+
 type item struct {
 	When, Title string
-	Accent      bool // the current or next event
+	Highlight   bool // the first timed event in progress or starting soon
 	Ended       bool // a timed event that is over
 }
 
@@ -71,7 +83,7 @@ func clock(t time.Time) string { return fmt.Sprintf("%d:%02d", t.Hour(), t.Minut
 func todayItems(v CalendarView) []item {
 	start, end := dayBounds(v.Now)
 	var items []item
-	accented := false
+	highlighted := false
 	for _, e := range onDay(v.Events, start, end) {
 		it := item{Title: e.Title}
 		switch {
@@ -85,8 +97,8 @@ func todayItems(v CalendarView) []item {
 		if it.When != "All day" {
 			if !e.End.After(v.Now) {
 				it.Ended = true
-			} else if !accented {
-				it.Accent, accented = true, true
+			} else if !highlighted && Soon(e, v.Now) {
+				it.Highlight, highlighted = true, true
 			}
 		}
 		items = append(items, it)
@@ -174,9 +186,9 @@ func Today(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 	y := todayFirstBase
 	for _, it := range items {
 		col := Black
-		if it.Accent {
-			col = pal.Accent
-			c.Rect(image.Rect(m-16, y-24, m-8, y+6), pal.Accent)
+		if it.Highlight {
+			col = pal.Highlight
+			c.Rect(image.Rect(m-16, y-24, m-8, y+6), pal.Highlight)
 		}
 		c.Text(timeFace, m, y, it.When, col)
 		c.TextFit(titleFace, m+timeW, y, w-m-(m+timeW), it.Title, Black)
@@ -189,7 +201,7 @@ func Today(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 		c.Text(titleFace, m, todayFirstBase, "Nothing scheduled", Black)
 	}
 	if v.Note != "" {
-		c.TextFit(Faces(22, true), m, size.Y-m+4, w-2*m, v.Note, pal.Accent)
+		c.TextFit(Faces(22, true), m, size.Y-m+4, w-2*m, v.Note, pal.Alert)
 	}
 	return c.Img
 }
