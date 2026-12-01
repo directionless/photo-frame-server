@@ -30,10 +30,15 @@ func (s *Secret) UnmarshalYAML(n *yaml.Node) error {
 	case n.Kind == yaml.ScalarNode:
 		s.Value = n.Value
 		return nil
-	case n.Kind == yaml.MappingNode && len(n.Content) == 2 &&
-		n.Content[0].Value == "secret" && n.Content[1].Kind == yaml.ScalarNode && n.Content[1].Value != "":
-		s.Key = n.Content[1].Value
-		return nil
+	case n.Kind == yaml.MappingNode && len(n.Content) == 2 && n.Content[0].Value == "secret":
+		name := n.Content[1]
+		if name.Kind == yaml.ScalarNode && name.Tag == "!!str" && name.Value != "" {
+			s.Key = name.Value
+			return nil
+		}
+		if name.Kind == yaml.ScalarNode && name.Tag != "!!null" {
+			return fmt.Errorf("line %d: {secret: NAME} needs NAME as a string; quote it", n.Line)
+		}
 	}
 	return fmt.Errorf("line %d: must be a value or {secret: NAME}", n.Line)
 }

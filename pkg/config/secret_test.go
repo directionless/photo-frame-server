@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -101,6 +102,8 @@ func TestLoadSecretErrors(t *testing.T) {
 		{name: "slash", body: strings.Replace(withRefs, "{secret: TOK}", `{secret: a/b}`, 1), wantInErr: []string{"invalid secret name"}},
 		{name: "empty name", body: strings.Replace(withRefs, "{secret: TOK}", `{secret: ""}`, 1), wantInErr: []string{"{secret: NAME}"}},
 		{name: "extra key", body: strings.Replace(withRefs, "{secret: TOK}", `{secret: TOK, other: Y}`, 1), wantInErr: []string{"{secret: NAME}"}},
+		{name: "null name", body: strings.Replace(withRefs, "{secret: TOK}", `{secret: null}`, 1), wantInErr: []string{"{secret: NAME}"}},
+		{name: "number name", body: strings.Replace(withRefs, "{secret: TOK}", `{secret: 123}`, 1), wantInErr: []string{"{secret: NAME}", "quote"}},
 		{name: "list", body: strings.Replace(withRefs, "{secret: TOK}", `[a]`, 1), wantInErr: []string{"{secret: NAME}"}},
 		{name: "bad album from secret", files: map[string]string{"ALBUM": "https://www.icloud.com/sharedalbum/#bad token!"}, wantInErr: []string{"photos[1]"}},
 	}
@@ -189,5 +192,62 @@ func TestChangedSecretsNoRefs(t *testing.T) {
 	}
 	if got := c.ChangedSecrets(); got != nil {
 		t.Errorf("no refs: %q", got)
+	}
+}
+
+// kubeletDir lays out dir the way kubelet mounts a Secret: each key is a
+// symlink through ..data to a timestamped directory, and an update writes a
+// new timestamped directory and swaps ..data to it in one rename.
+type kubeletDir struct {
+	t   *testing.T
+	dir string
+	gen int
+}
+
+func (k *kubeletDir) write(files map[string]string) {
+	k.t.Helper()
+	k.gen++
+	ts := fmt.Sprintf("..2026_12_01_%02d", k.gen)
+	if err := os.Mkdir(filepath.Join(k.dir, ts), 0o755); err != nil {
+		k.t.Fatal(err)
+	}
+	for key, v := range files {
+		if err := os.WriteFile(filepath.Join(k.dir, ts, key), []byte(v), 0o600); err != nil {
+			k.t.Fatal(err)
+		}
+		link := filepath.Join(k.dir, key)
+		if _, err := os.Lstat(link); err != nil {
+			if err := os.Symlink(filepath.Join("..data", key), link); err != nil {
+				k.t.Fatal(err)
+			}
+		}
+	}
+	tmp := filepath.Join(k.dir, "..data_tmp")
+	if err := os.Symlink(ts, tmp); err != nil {
+		k.t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(k.dir, "..data")); err != nil {
+		k.t.Fatal(err)
+	}
+}
+
+func TestChangedSecretsKubeletLayout(t *testing.T) {
+	k := &kubeletDir{t: t, dir: t.TempDir()}
+	k.write(refFiles())
+	c, err := Load(write(t, withRefs), k.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Frames["den"].Token.Value != "abc" {
+		t.Fatalf("Token = %q", c.Frames["den"].Token.Value)
+	}
+	if got := c.ChangedSecrets(); got != nil {
+		t.Fatalf("at start: %q", got)
+	}
+	files := refFiles()
+	files["TOK"] = "def"
+	k.write(files)
+	if got := c.ChangedSecrets(); !slices.Equal(got, []string{"TOK"}) {
+		t.Errorf("after ..data swap: %q", got)
 	}
 }
