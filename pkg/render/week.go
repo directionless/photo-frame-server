@@ -39,6 +39,9 @@ func weekDays(v CalendarView) [7][]calendar.Event {
 }
 
 // Week draws 7 days starting today: columns in landscape, rows in portrait.
+// Saturday and Sunday are tinted, so the weekend anchors the week wherever
+// it falls. Today's header is the highlight color, or on a weekend the
+// tint's color at full strength, to match the tint under it.
 func Week(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 	c := NewCanvas(size, pal)
 	days := weekDays(v)
@@ -46,16 +49,24 @@ func Week(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 	loc := v.Now.Location()
 	bodyH := size.Y - weekFooterH
 	landscape := size.X >= size.Y
+	todayFill := pal.Highlight
+	if isWeekend(v.Now) {
+		todayFill = pal.Weekend.Color
+	}
 
 	for i := 0; i < 7; i++ {
 		start := time.Date(y, mo, d+i, 0, 0, 0, 0, loc)
 		end := time.Date(y, mo, d+i+1, 0, 0, 0, 0, loc)
+		weekend := isWeekend(start)
 		ink := Black
 		if landscape {
 			x0, x1 := i*size.X/7, (i+1)*size.X/7
+			if weekend {
+				c.Shade(image.Rect(x0, weekHeaderH, x1, bodyH), pal.Weekend)
+			}
 			if i == 0 {
-				c.Rect(image.Rect(x0, 0, x1, weekHeaderH), pal.Highlight)
-				ink = White
+				c.Rect(image.Rect(x0, 0, x1, weekHeaderH), todayFill)
+				ink = inkOn(todayFill)
 			} else {
 				c.Rect(image.Rect(x0, weekHeaderH-2, x1, weekHeaderH), Black)
 				c.Rect(image.Rect(x0, 0, x0+1, bodyH), Black)
@@ -64,9 +75,12 @@ func Week(v CalendarView, size image.Point, pal Palette) *image.Paletted {
 			c.dayEvents(days[i], start, end, v.Now, x0+weekPad, weekHeaderH+weekLineH, x1-x0-2*weekPad, bodyH, true)
 		} else {
 			y0, y1 := i*bodyH/7, (i+1)*bodyH/7
+			if weekend {
+				c.Shade(image.Rect(weekLabelW, y0, size.X, y1), pal.Weekend)
+			}
 			if i == 0 {
-				c.Rect(image.Rect(0, y0, weekLabelW, y1), pal.Highlight)
-				ink = White
+				c.Rect(image.Rect(0, y0, weekLabelW, y1), todayFill)
+				ink = inkOn(todayFill)
 			} else {
 				c.Rect(image.Rect(0, y0, size.X, y0+1), Black)
 			}
@@ -94,6 +108,10 @@ type weekLine struct {
 	Bold bool
 	Rule bool // a dotted separator, not text
 	Y    int
+}
+
+func isWeekend(t time.Time) bool {
+	return t.Weekday() == time.Saturday || t.Weekday() == time.Sunday
 }
 
 // dayEvents lists one day's events from baseline y down to maxY, in width w,

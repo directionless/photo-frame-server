@@ -297,7 +297,8 @@ func count(img *image.Paletted, i uint8) int {
 }
 
 func TestColorRoles(t *testing.T) {
-	soon := CalendarView{Now: d(29, 10, 0), Events: []calendar.Event{{Title: "Soon", Start: d(29, 10, 30), End: d(29, 11, 0)}}}
+	// Monday the 30th: on a weekend the week view's today is green instead.
+	soon := CalendarView{Now: d(30, 10, 0), Events: []calendar.Event{{Title: "Soon", Start: d(30, 10, 30), End: d(30, 11, 0)}}}
 	for _, s := range []struct {
 		name string
 		fn   func(CalendarView, image.Point, Palette) *image.Paletted
@@ -475,5 +476,102 @@ func TestDottedRule(t *testing.T) {
 	n := count(c.Img, Black)
 	if n != 5 {
 		t.Errorf("%d black pixels, want 5 (every other one across 10)", n)
+	}
+}
+
+func TestWeekendShaded(t *testing.T) {
+	// From Sunday the 29th: columns are Sun (today) Mon Tue Wed Thu Fri Sat.
+	v := CalendarView{Now: d(29, 9, 0)}
+	for _, pal := range []Palette{Spectra6, Mono} {
+		t.Run(pal.Name, func(t *testing.T) {
+			tint := func(img *image.Paletted, r image.Rectangle) int {
+				n := 0
+				for y := r.Min.Y; y < r.Max.Y; y++ {
+					for x := r.Min.X; x < r.Max.X; x++ {
+						if img.ColorIndexAt(x, y) == pal.Weekend.Color {
+							n++
+						}
+					}
+				}
+				return n
+			}
+			land := Week(v, image.Pt(800, 480), pal)
+			col := func(i int) image.Rectangle { // inside column i's body, clear of its borders
+				return image.Rect(i*800/7+4, 200, (i+1)*800/7-4, 300)
+			}
+			if tint(land, col(6)) == 0 || tint(land, col(0)) == 0 {
+				t.Error("landscape: Saturday or Sunday column not tinted")
+			}
+			if n := tint(land, col(3)); n != 0 {
+				t.Errorf("landscape: Wednesday has %d tinted pixels, want none", n)
+			}
+			port := Week(v, image.Pt(480, 800), pal)
+			bodyH := 800 - weekFooterH
+			row := func(i int) image.Rectangle {
+				return image.Rect(weekLabelW+200, i*bodyH/7+4, 470, (i+1)*bodyH/7-4)
+			}
+			if tint(port, row(6)) == 0 {
+				t.Error("portrait: Saturday row not tinted")
+			}
+			if n := tint(port, row(3)); n != 0 {
+				t.Errorf("portrait: Wednesday has %d tinted pixels, want none", n)
+			}
+		})
+	}
+}
+
+func TestWeekendTints(t *testing.T) {
+	if Spectra6.Weekend.Color != Green {
+		t.Errorf("Spectra6 weekend tint is index %d, want green", Spectra6.Weekend.Color)
+	}
+	if Mono.Weekend.Color != Black {
+		t.Errorf("Mono weekend tint is index %d, want black", Mono.Weekend.Color)
+	}
+}
+
+func TestShade(t *testing.T) {
+	for _, c := range []struct {
+		pal  Palette
+		tint Tint
+		want int
+	}{
+		{Mono, Tint{Color: Black, Every: 3}, 9},
+		{Spectra6, Tint{Color: Green, Every: 2}, 16},
+	} {
+		cv := NewCanvas(image.Pt(8, 8), c.pal)
+		cv.Shade(image.Rect(0, 0, 8, 8), c.tint)
+		if n := count(cv.Img, c.tint.Color); n != c.want {
+			t.Errorf("%+v: %d of 64 pixels, want %d", c.tint, n, c.want)
+		}
+	}
+}
+
+func TestWeekendTodayIsGreen(t *testing.T) {
+	sat := CalendarView{Now: time.Date(2026, 12, 5, 9, 0, 0, 0, ny)}
+	for _, size := range []image.Point{{800, 480}, {480, 800}} {
+		img := Week(sat, size, Spectra6)
+		if n := count(img, Blue); n != 0 {
+			t.Errorf("%v: %d blue pixels on a Saturday, want none", size, n)
+		}
+		corner := img.ColorIndexAt(2, 2) // inside today's header or label
+		if corner != Green {
+			t.Errorf("%v: today's header is index %d, want solid green", size, corner)
+		}
+		header := image.Rect(0, 0, weekLabelW, weekHeaderH)
+		dark := 0
+		for y := header.Min.Y; y < header.Max.Y; y++ {
+			for x := header.Min.X; x < header.Max.X; x++ {
+				if img.ColorIndexAt(x, y) == Black {
+					dark++
+				}
+			}
+		}
+		if dark == 0 {
+			t.Errorf("%v: no black text on the green header", size)
+		}
+	}
+	mon := Week(CalendarView{Now: d(30, 9, 0)}, image.Pt(800, 480), Spectra6)
+	if mon.ColorIndexAt(2, 2) != Blue {
+		t.Error("a weekday's today header isn't blue")
 	}
 }

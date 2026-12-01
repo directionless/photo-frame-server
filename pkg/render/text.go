@@ -47,6 +47,20 @@ func (c *Canvas) DottedLine(x0, x1, y int) {
 	}
 }
 
+// Shade tints r with one pixel of t.Color in every t.Every×t.Every block,
+// a light shade of a color the panel can only show at full strength. Draw
+// it before what goes on top.
+func (c *Canvas) Shade(r image.Rectangle, t Tint) {
+	r = r.Intersect(c.Img.Bounds())
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			if x%t.Every == 0 && y%t.Every == 0 {
+				c.Img.SetColorIndex(x, y, t.Color)
+			}
+		}
+	}
+}
+
 // Text draws s with its baseline at y, starting at x, without anti-aliasing:
 // a pixel is set when the glyph covers at least half of it. It returns the
 // advance width.

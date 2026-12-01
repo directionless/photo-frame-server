@@ -15,6 +15,24 @@ type Palette struct {
 	// fetched: red where the panel has it, black otherwise. Kept apart from
 	// Highlight so that red only ever means something is wrong.
 	Alert uint8
+	// Weekend tints Saturday and Sunday on the week view.
+	Weekend Tint
+}
+
+// inkOn is the text color that reads on a fill: black on the light colors,
+// white on the dark ones.
+func inkOn(fill uint8) uint8 {
+	if fill == Green || fill == Yellow || fill == White {
+		return Black
+	}
+	return White
+}
+
+// Tint is a light shade made of dots: one pixel of Color in every
+// Every×Every block, the rest left as they are.
+type Tint struct {
+	Color uint8
+	Every int
 }
 
 // Indexes into Spectra6.Colors.
@@ -41,6 +59,7 @@ var Spectra6 = Palette{
 	},
 	Highlight: Blue,
 	Alert:     Red,
+	Weekend:   Tint{Color: Green, Every: 3}, // light green
 }
 
 // Mono is black and white only.
@@ -52,4 +71,5 @@ var Mono = Palette{
 	},
 	Highlight: Black,
 	Alert:     Black,
+	Weekend:   Tint{Color: Black, Every: 3}, // light grey, light enough for text
 }
