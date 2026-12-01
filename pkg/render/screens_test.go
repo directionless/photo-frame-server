@@ -220,7 +220,8 @@ func TestDateHeaderFallback(t *testing.T) {
 func TestDayShownDropsEnded(t *testing.T) {
 	v := fixture() // now 14:32 on the 29th
 	start, end := dayBounds(v.Now)
-	shown, more := dayShown(onDay(v.Events, start, end), v.Now, 6)
+	one := func(calendar.Event) int { return weekLineH }
+	shown, more := dayShown(onDay(v.Events, start, end), v.Now, 6*weekLineH, one)
 	if len(shown)+more == 0 || len(shown) > 6 {
 		t.Fatalf("shown %d, more %d", len(shown), more)
 	}
@@ -315,5 +316,164 @@ func TestColorRoles(t *testing.T) {
 				t.Error("note not drawn in red")
 			}
 		})
+	}
+}
+
+// planText is the text of each line in p, rules left out.
+func planText(p []weekLine) []string {
+	var out []string
+	for _, l := range p {
+		if !l.Rule {
+			out = append(out, l.Text)
+		}
+	}
+	return out
+}
+
+// textLines is p without its rules.
+func textLines(p []weekLine) []weekLine {
+	return slices.DeleteFunc(slices.Clone(p), func(l weekLine) bool { return l.Rule })
+}
+
+func TestWeekTwoLines(t *testing.T) {
+	now := d(29, 8, 0)
+	start, end := dayBounds(now)
+	evs := []calendar.Event{
+		{Title: "Grandma visiting", Start: d(28, 0, 0), End: d(30, 0, 0), AllDay: true},
+		{Title: "Late movie", Start: d(28, 23, 0), End: d(29, 0, 30)},
+		{Title: "Dentist", Start: d(29, 9, 0), End: d(29, 10, 0)},
+	}
+	evs = onDay(evs, start, end)
+	got := planText(dayPlan(evs, start, end, now, 1000, 1000, true))
+	want := []string{"Grandma visiting", "until 0:30", "Late movie", "9:00", "Dentist"}
+	if !slices.Equal(got, want) {
+		t.Errorf("two-line plan %q, want %q", got, want)
+	}
+	got = planText(dayPlan(evs, start, end, now, 1000, 1000, false))
+	want = []string{"Grandma visiting", "… Late movie", "9:00 Dentist"}
+	if !slices.Equal(got, want) {
+		t.Errorf("one-line plan %q, want %q", got, want)
+	}
+}
+
+func TestWeekTwoLinesGrouped(t *testing.T) {
+	now := d(29, 8, 0)
+	start, end := dayBounds(now)
+	evs := []calendar.Event{
+		{Title: "A", Start: d(29, 9, 0), End: d(29, 10, 0)},
+		{Title: "B", Start: d(29, 11, 0), End: d(29, 12, 0)},
+	}
+	p := textLines(dayPlan(evs, start, end, now, 1000, 1000, true))
+	if len(p) != 4 {
+		t.Fatalf("plan %+v", p)
+	}
+	inEntry, between := p[1].Y-p[0].Y, p[2].Y-p[1].Y
+	if !p[0].Bold || p[1].Bold {
+		t.Error("want the time bold and the title regular")
+	}
+	if inEntry >= between {
+		t.Errorf("time-to-title gap %d not tighter than the gap between entries %d", inEntry, between)
+	}
+}
+
+func TestWeekTwoLinesOverflow(t *testing.T) {
+	now := d(29, 0, 0)
+	start, end := dayBounds(now)
+	var evs []calendar.Event
+	for i := 0; i < 10; i++ {
+		evs = append(evs, calendar.Event{Title: fmt.Sprintf("E%d", i), Start: d(29, 9+i, 0), End: d(29, 9+i, 30)})
+	}
+	avail := 300
+	p := textLines(dayPlan(evs, start, end, now, 1000, avail, true))
+	last := p[len(p)-1]
+	if !strings.HasPrefix(last.Text, "+") || !strings.HasSuffix(last.Text, "more") {
+		t.Fatalf("last line %q, want +N more", last.Text)
+	}
+	if last.Y > avail-weekLineH {
+		t.Errorf("+N more at %d, past the last baseline %d", last.Y, avail-weekLineH)
+	}
+	shown := (len(p) - 1) / 2
+	if want := fmt.Sprintf("+%d more", 10-shown); last.Text != want {
+		t.Errorf("last line %q, want %q", last.Text, want)
+	}
+}
+
+func TestWrapText(t *testing.T) {
+	f := Faces(weekEventSize, false)
+	w := textWidth(f, "Cookies and")
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"Kung Fu", []string{"Kung Fu"}},
+		{"Cookies and cocoa", []string{"Cookies and", "cocoa"}},
+		{"Cookies and cocoa night at the library", []string{"Cookies and", FitText(f, "cocoa night at the library", w)}},
+		{"Supercalifragilistic", []string{FitText(f, "Supercalifragilistic", w)}},
+	}
+	for _, c := range cases {
+		got := wrapText(f, c.in, w, 2)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("wrapText(%q) = %q, want %q", c.in, got, c.want)
+		}
+		for _, l := range got {
+			if textWidth(f, l) > w {
+				t.Errorf("wrapText(%q): line %q wider than %d", c.in, l, w)
+			}
+		}
+	}
+	if got := wrapText(f, "Cookies and cocoa night at the library", w, 2); !strings.HasSuffix(got[1], "…") {
+		t.Errorf("second line %q should end in … when text is left over", got[1])
+	}
+}
+
+func TestWeekWrapsTitles(t *testing.T) {
+	now := d(29, 8, 0)
+	start, end := dayBounds(now)
+	f := Faces(weekEventSize, false)
+	w := textWidth(f, "Cookies and")
+	evs := []calendar.Event{{Title: "Cookies and cocoa", Start: d(29, 14, 0), End: d(29, 15, 0)}}
+	got := planText(dayPlan(evs, start, end, now, w, 1000, true))
+	if want := []string{"14:00", "Cookies and", "cocoa"}; !slices.Equal(got, want) {
+		t.Errorf("plan %q, want %q", got, want)
+	}
+}
+
+func TestWeekRulesBetweenEvents(t *testing.T) {
+	now := d(29, 8, 0)
+	start, end := dayBounds(now)
+	evs := []calendar.Event{
+		{Title: "All day thing", Start: d(29, 0, 0), End: d(30, 0, 0), AllDay: true},
+		{Title: "A", Start: d(29, 9, 0), End: d(29, 10, 0)},
+		{Title: "B", Start: d(29, 11, 0), End: d(29, 12, 0)},
+	}
+	p := dayPlan(evs, start, end, now, 1000, 1000, true)
+	var rules []int
+	for i, l := range p {
+		if l.Rule {
+			rules = append(rules, i)
+		}
+	}
+	if len(rules) != 2 {
+		t.Fatalf("%d rules in %+v, want one between each pair of events", len(rules), p)
+	}
+	for _, i := range rules {
+		if i == 0 || i == len(p)-1 {
+			t.Fatalf("rule at the edge of %+v", p)
+		}
+		if !(p[i-1].Y < p[i].Y && p[i].Y < p[i+1].Y) {
+			t.Errorf("rule at %d not between lines at %d and %d", p[i].Y, p[i-1].Y, p[i+1].Y)
+		}
+	}
+	if one := dayPlan(evs, start, end, now, 1000, 1000, false); len(textLines(one)) != len(one) {
+		t.Error("portrait (one-line) plan has rules")
+	}
+}
+
+func TestDottedRule(t *testing.T) {
+	c := NewCanvas(image.Pt(20, 3), Mono)
+	c.DottedLine(2, 12, 1)
+	n := count(c.Img, Black)
+	if n != 5 {
+		t.Errorf("%d black pixels, want 5 (every other one across 10)", n)
 	}
 }

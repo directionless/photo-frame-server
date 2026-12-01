@@ -2,6 +2,7 @@ package render
 
 import (
 	"image"
+	"strings"
 	"sync"
 
 	"golang.org/x/image/font"
@@ -32,6 +33,16 @@ func (c *Canvas) Rect(r image.Rectangle, idx uint8) {
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
 			c.Img.SetColorIndex(x, y, idx)
+		}
+	}
+}
+
+// DottedLine draws every other pixel of row y from x0 up to x1 in black:
+// the panels have no grey, and at their resolution this reads as one.
+func (c *Canvas) DottedLine(x0, x1, y int) {
+	for x := x0; x < x1; x += 2 {
+		if (image.Point{x, y}).In(c.Img.Bounds()) {
+			c.Img.SetColorIndex(x, y, Black)
 		}
 	}
 }
@@ -85,6 +96,26 @@ func FitText(face font.Face, s string, maxW int) string {
 		}
 	}
 	return ""
+}
+
+// wrapText breaks s at spaces into at most maxLines lines, each at most maxW
+// wide. Text left over for the last line is shortened with "…", as is a
+// word too long for a line by itself. It returns at least one line.
+func wrapText(face font.Face, s string, maxW, maxLines int) []string {
+	words := strings.Fields(s)
+	var out []string
+	for len(out) < maxLines-1 && len(words) > 0 && textWidth(face, words[0]) <= maxW {
+		n := 1
+		for n < len(words) && textWidth(face, strings.Join(words[:n+1], " ")) <= maxW {
+			n++
+		}
+		out = append(out, strings.Join(words[:n], " "))
+		words = words[n:]
+	}
+	if len(words) > 0 || len(out) == 0 {
+		out = append(out, FitText(face, strings.Join(words, " "), maxW))
+	}
+	return out
 }
 
 var fonts = sync.OnceValue(func() [2]*opentype.Font {
