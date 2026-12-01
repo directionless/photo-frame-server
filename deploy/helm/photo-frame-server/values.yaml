@@ -3,6 +3,9 @@ image:
   # Defaults to the chart's appVersion, which a released chart sets to its
   # own version. Set it when installing the chart from a git checkout.
   tag: ""
+  # Pins the image: sha256:..., used with the tag as <repository>:<tag>@<digest>.
+  # Keep it out of tag, which also labels the pod's objects.
+  digest: ""
   pullPolicy: IfNotPresent
 
 # The server's config file, as YAML (see config.example.yaml). The chart

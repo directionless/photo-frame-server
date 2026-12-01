@@ -16,6 +16,26 @@ lacks() {
 	printf '%s\n' "$out" | grep -qE -- "$1" && { echo "chart-check: rendered chart should not have: $1" >&2; fail=1; }
 	return 0
 }
+# Every label value the chart renders must be one Kubernetes accepts: at
+# most 63 characters, alphanumerics and -_. inside, alphanumeric at both
+# ends. helm lint and helm template don't check; the API server refuses the
+# object.
+labels_ok() {
+	printf '%s\n' "$out" | awk -v what="$1" '
+		/^ *labels:$/ { ind = match($0, /[^ ]/); inlab = 1; next }
+		inlab {
+			if (match($0, /[^ ]/) <= ind) { inlab = 0; next }
+			line = $0; sub(/^ */, "", line)
+			k = line; sub(/:.*/, "", k)
+			v = line; sub(/^[^:]*: */, "", v); gsub(/^"|"$/, "", v)
+			if (length(v) > 63 || (v != "" && v !~ /^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$/)) {
+				printf "chart-check: %s: invalid label %s: %s\n", what, k, v > "/dev/stderr"; bad = 1
+			}
+		}
+		END { exit bad }' || fail=1
+}
+
+labels_ok default
 want '^kind: ConfigMap'
 want 'secret: TOK'
 want 'checksum/config: [0-9a-f]{64}'
@@ -53,5 +73,20 @@ fi
 
 out=$(helm template t "$chart" --set-json 'config={"frames":{}}')
 lacks 'secrets-dir'
+
+# As Flux installs it from an OCIRepository: the version carries the chart's
+# digest as build metadata (0.2.1+2842af6f01e3). And an image pinned by
+# digest, which goes in image.digest, not the tag.
+helm package "$chart" --version 0.2.1+2842af6f01e3 --app-version 0.2.1 -d "$tmp" >/dev/null
+out=$(helm template t "$tmp/photo-frame-server-0.2.1+2842af6f01e3.tgz" -f "$values" \
+	--set image.digest=sha256:f1be6c43613d66c79d8f164e99c582281a11892cd781358b3cfec475b7ccd39e)
+labels_ok "flux, digest"
+want 'image: "ghcr.io/directionless/photo-frame-server:0.2.1@sha256:f1be6c43613d66c79d8f164e99c582281a11892cd781358b3cfec475b7ccd39e"'
+want 'helm.sh/chart: photo-frame-server-0.2.1_2842af6f01e3'
+want 'app.kubernetes.io/version: "0.2.1"'
+
+# A tag too long or odd for a label still makes a valid one.
+out=$(helm template t "$chart" -f "$values" --set image.tag=0.2.1-really-long-prerelease-name-that-goes-on-and-on-past-63-chars)
+labels_ok "long tag"
 
 exit $fail
