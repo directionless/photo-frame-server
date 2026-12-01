@@ -90,6 +90,13 @@ one doesn't restart anything.
   nearest city in the built-in list (see Place names), worded for the
   frame's country. A missing date or place is left out, and a photo with
   neither gets no bar. Default `false`.
+- `misfit`: what to do with a photo shaped for the frame turned the other
+  way, such as a portrait on a landscape frame: `crop` centre-crops it to
+  fill the screen, `skip` leaves it off this frame, `pair` shows two of them
+  together, each cropped to half the screen (side by side on a landscape
+  frame, stacked on a portrait one). A photo within 25% of the frame's shape
+  is always centre-cropped to fill the screen, and a near-square photo that
+  suits neither orientation is shown whole on white bars. Default `crop`.
 - `calendars`: Google Calendar "Secret address in iCal format" URLs (calendar
   settings → Integrate calendar).
 - `calendar_schedule`: optional. A list of windows when the frame shows the

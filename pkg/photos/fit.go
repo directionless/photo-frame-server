@@ -1,6 +1,9 @@
 package photos
 
-import "image"
+import (
+	"fmt"
+	"image"
+)
 
 // Class says how well a photo's shape suits a frame.
 type Class uint8
@@ -44,4 +47,31 @@ func shapeLoss(x, y float64) float64 {
 		x, y = y, x
 	}
 	return 1 - x/y
+}
+
+// Misfit is what a frame does with a photo that suits its other orientation.
+type Misfit uint8
+
+const (
+	// MisfitCrop centre-crops the photo to the whole screen. It is the zero
+	// value, and the default.
+	MisfitCrop Misfit = iota
+	// MisfitSkip leaves the photo off this frame.
+	MisfitSkip
+	// MisfitPair shows two such photos together, each cropped to half the
+	// screen.
+	MisfitPair
+)
+
+// ParseMisfit reads a frame's misfit setting. The empty string means crop.
+func ParseMisfit(s string) (Misfit, error) {
+	switch s {
+	case "", "crop":
+		return MisfitCrop, nil
+	case "skip":
+		return MisfitSkip, nil
+	case "pair":
+		return MisfitPair, nil
+	}
+	return MisfitCrop, fmt.Errorf("misfit %q must be crop, skip or pair", s)
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/directionless/photo-frame-server/pkg/mode"
+	"github.com/directionless/photo-frame-server/pkg/photos"
 )
 
 func TestLoadExample(t *testing.T) {
@@ -168,6 +169,35 @@ func TestLoadChyron(t *testing.T) {
 	}
 	if !c.Frames["den"].Chyron {
 		t.Error("chyron: true did not parse")
+	}
+}
+
+func TestMisfitDefault(t *testing.T) {
+	c, err := Load(write(t, good), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Frames["den"].MisfitMode(); got != photos.MisfitCrop {
+		t.Errorf("default misfit = %v, want crop", got)
+	}
+}
+
+func TestMisfitValues(t *testing.T) {
+	for v, want := range map[string]photos.Misfit{"crop": photos.MisfitCrop, "skip": photos.MisfitSkip, "pair": photos.MisfitPair} {
+		c, err := Load(write(t, good+"    misfit: "+v+"\n"), "")
+		if err != nil {
+			t.Fatalf("misfit %s: %v", v, err)
+		}
+		if got := c.Frames["den"].MisfitMode(); got != want {
+			t.Errorf("misfit %s = %v, want %v", v, got, want)
+		}
+	}
+}
+
+func TestMisfitInvalid(t *testing.T) {
+	_, err := Load(write(t, good+"    misfit: fill\n"), "")
+	if err == nil || !strings.Contains(err.Error(), "must be crop, skip or pair") || !strings.Contains(err.Error(), "frames.den") {
+		t.Errorf("misfit fill: err = %v, want one naming frames.den and the choices", err)
 	}
 }
 

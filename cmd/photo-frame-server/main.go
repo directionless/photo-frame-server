@@ -282,6 +282,7 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 			Loc:      fc.Location(),
 			Cache:    cache,
 			Chyron:   fc.Chyron,
+			Misfit:   fc.MisfitMode(),
 			Country:  country,
 		}
 		tokens[name] = fc.Token.Value

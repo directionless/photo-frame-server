@@ -39,6 +39,7 @@ type Frame struct {
 	Loc      *time.Location
 	Cache    *photos.Cache // finished photos, shared by all frames; nil for none
 	Chyron   bool          // draw each photo's date and place on it
+	Misfit   photos.Misfit // what to do with photos shaped for the other orientation
 	Country  string        // the frame's ISO country code, or ""; shapes how places are worded
 
 	prefetch prefetchSlot // the frame's next photo, prepared ahead
