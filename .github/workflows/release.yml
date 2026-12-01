@@ -3,7 +3,8 @@
 #
 # The binaries come from `make dist`, the same as a local build. The image
 # packs those same linux binaries and is pushed to GHCR before the release is
-# published. The release is created as a draft, every asset is uploaded, and
+# published, as is the Helm chart, as an OCI chart at
+# ghcr.io/<owner>/charts/photo-frame-server, versioned from the tag. The release is created as a draft, every asset is uploaded, and
 # only then is it published: with immutable releases turned on for the
 # repository, publishing is what locks the tag and its assets.
 name: release
@@ -82,6 +83,24 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
+
+      # Keep the Helm version in step with the test workflow.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Push Helm chart
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          CHARTS: oci://ghcr.io/${{ github.repository_owner }}/charts
+        run: |
+          version="${TAG#v}"
+          helm package deploy/helm/photo-frame-server \
+            --version "$version" --app-version "$version" \
+            --destination "$RUNNER_TEMP/chart"
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          helm push "$RUNNER_TEMP/chart/photo-frame-server-$version.tgz" "$CHARTS"
 
       - name: Publish release
         env:

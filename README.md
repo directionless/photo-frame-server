@@ -32,7 +32,7 @@ In the frame's web UI:
 1. Rotation mode: **URL**.
 2. Image URL: `https://<server>/frame/<name>`, where `<name>` is the frame's
    name in the config.
-3. Access Token: the frame's `token` from the config. The frame sends it as
+3. Access Token: the frame's `token` from the config (or its secret file). The frame sends it as
    `Authorization: Bearer <token>`. Leave the custom HTTP header empty.
 
 That's all. On its first fetch the server sets the frame's timezone, turns on
@@ -40,8 +40,27 @@ auto-rotate and sets its schedule.
 
 ## Config
 
-One YAML file, with secrets in it (calendar URLs, frame tokens), so keep the
-real one out of git. See [config.example.yaml](config.example.yaml).
+One YAML file. See [config.example.yaml](config.example.yaml).
+
+The secret fields (`token`, `icloud` and `calendars` entries) take either the
+value itself or a ref, `{secret: NAME}`. A ref names a file in the directory
+given by `-secrets-dir`, one file per secret, its contents the value
+(surrounding whitespace is trimmed). With refs the config holds no secrets, so
+it can live in git or a ConfigMap; see [secrets.example](secrets.example) for
+the files the example refers to. A missing or empty secret file fails at
+startup and with `-check-config`, naming the secret, never its value.
+
+```yaml
+token: {secret: LIVING_ROOM_TOKEN}   # read from <secrets-dir>/LIVING_ROOM_TOKEN
+token: "a-plain-token"               # also fine, for a config you don't share
+```
+
+Secrets are read once, at startup. Every minute the server re-reads the ones
+the config refers to, and if one has changed, it shuts down and exits with
+status 3, so whatever runs it (Kubernetes, systemd with `Restart=always`)
+starts it again with the new value. Each rotation shows as one container
+restart. Secret files the config doesn't refer to are never read, so adding
+one doesn't restart anything.
 
 - `photo_schedule`: when the photo changes, in the firmware's cron syntax
   (`minute hour day-of-week`), up to 6 rules. `["0 * *"]` is hourly,
@@ -86,7 +105,7 @@ real one out of git. See [config.example.yaml](config.example.yaml).
 Check a config without starting the server:
 
 ```bash
-photo-frame-server -config config.yaml -check-config
+photo-frame-server -config config.yaml -secrets-dir secrets/ -check-config
 ```
 
 ## Place names
@@ -120,8 +139,9 @@ login; keep the server on your LAN.
 ## Running it
 
 Each release has static binaries for linux (amd64, arm64) and macOS (arm64),
-their `SHA256SUMS`, build provenance, and a container image,
-`ghcr.io/directionless/photo-frame-server:<version>`. Endpoints:
+their `SHA256SUMS`, build provenance, a container image,
+`ghcr.io/directionless/photo-frame-server:<version>`, and a Helm chart (see
+Helm below). Endpoints:
 `/frame/<name>`, `/emulator/<name>`, `/healthz`, `/metrics` (Prometheus).
 
 `photo-frame-server -version` prints the version, which `/metrics` also
@@ -129,18 +149,32 @@ reports as `service_build_info`.
 
 ### Helm
 
-The chart is in [deploy/helm/photo-frame-server](deploy/helm/photo-frame-server).
-Create a Secret with the config file, then point the chart at it and mount the
-photo folders at the paths the config uses:
+Each release pushes the chart to GHCR as an OCI chart, versioned like the
+release. Install it with a values file that holds the config and names the
+Secret with its secrets:
 
 ```bash
-kubectl create secret generic photo-frame-config --from-file=config.yaml
+helm install photo-frames oci://ghcr.io/directionless/charts/photo-frame-server --version X.Y.Z -f values.yaml
 ```
 
 ```yaml
-config:
-  existingSecret: photo-frame-config
-photoVolumes:
+# values.yaml
+config:            # the config file, as YAML; rendered into a ConfigMap
+  frames:
+    living-room:
+      type: esp32-photoframe
+      device: reterminal-e1002
+      token: {secret: LIVING_ROOM_TOKEN}
+      timezone: America/New_York
+      photo_schedule: ["0 * *"]
+      photos:
+        - directory: /photos/family
+        - icloud: {secret: FAMILY_ALBUM_URL}
+      calendars:
+        - {secret: FAMILY_CALENDAR_URL}
+secrets:
+  existingSecret: photo-frame-secrets   # one key per {secret: NAME}
+photoVolumes:      # mounted read-only at the paths the config uses
   - name: family
     mountPath: /photos/family
     volume:
@@ -148,6 +182,37 @@ photoVolumes:
         server: nas.lan
         path: /volume1/photos/family
 ```
+
+Changing `config` rolls the pod. To manage the ConfigMap yourself instead,
+set `existingConfigMap.name` (and `existingConfigMap.key`, default
+`config.yaml`).
+
+The chart mounts the whole Secret at `/etc/photo-frame-server/secrets` and
+passes it as `-secrets-dir`. Create it however you like; with
+[External Secrets](https://external-secrets.io), `dataFrom.extract` turns every
+field of one store entry into a key, so adding a frame is a new field plus a
+config change:
+
+```yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: photo-frame-secrets
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: my-store
+  target:
+    name: photo-frame-secrets
+  dataFrom:
+    - extract:
+        key: photo-frames    # an entry with LIVING_ROOM_TOKEN, FAMILY_CALENDAR_URL, ...
+```
+
+When ESO updates the Secret, kubelet updates the mounted files within a
+minute or two, and the server exits to reload them (see Config): a rotation
+takes effect within about three minutes, with no extra controller.
 
 The chart gives the server a photo cache on an `emptyDir` volume, so there is
 no storage to provision: it lasts as long as the pod and starts empty after a
@@ -160,6 +225,9 @@ photoCache:
   dir: /var/cache/photo-frame-server
   sizeMB: 500
 ```
+
+The chart's source is in
+[deploy/helm/photo-frame-server](deploy/helm/photo-frame-server).
 
 ## Development
 
