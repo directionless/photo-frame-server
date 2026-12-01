@@ -11,8 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -227,17 +229,24 @@ func (a *ICloudAlbum) fetchList(ctx context.Context) (string, []Photo, error) {
 		if p.MediaAssetType == "video" || p.PhotoGUID == "" {
 			continue
 		}
-		best, area := "", uint64(0)
+		var best albumDerivative
+		area := uint64(0)
 		for _, d := range p.Derivatives {
-			if s := uint64(d.Width) * uint64(d.Height); d.Checksum != "" && (best == "" || s > area) {
-				best, area = d.Checksum, s
+			if s := uint64(d.Width) * uint64(d.Height); d.Checksum != "" && (best.Checksum == "" || s > area) {
+				best, area = d, s
 			}
 		}
-		if best == "" {
+		if best.Checksum == "" {
 			continue
 		}
+		// Apple lists the displayed shape, orientation applied (verified
+		// 2026-12-01; see the photo-fit spec). Unknown if either side is 0.
+		var size image.Point
+		if best.Width > 0 && best.Height > 0 && best.Width <= math.MaxInt32 && best.Height <= math.MaxInt32 {
+			size = image.Pt(int(best.Width), int(best.Height))
+		}
 		taken, _ := time.Parse(time.RFC3339, p.DateCreated) // zero if missing or unparsable
-		photos = append(photos, Photo{Source: a, Name: p.PhotoGUID, Fingerprint: "icloud:" + best, Taken: taken.UTC()})
+		photos = append(photos, Photo{Source: a, Name: p.PhotoGUID, Fingerprint: "icloud:" + best.Checksum, Taken: taken.UTC(), Size: size})
 	}
 	slices.SortFunc(photos, func(x, y Photo) int { return strings.Compare(x.Name, y.Name) })
 	return ws.StreamName, photos, nil

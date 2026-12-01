@@ -192,6 +192,7 @@ func handler(cfg *config.Config, client *http.Client, logger *slog.Logger, debug
 // value), so frames listing the same entry share its listing and cache.
 type photoSources struct {
 	client  *http.Client
+	cache   *photos.Cache // remembers folder photo sizes; may be nil
 	folders map[string]*photos.Folder
 	albums  map[string]*photos.ICloudAlbum // by album token
 }
@@ -216,7 +217,7 @@ func (ps *photoSources) source(e config.PhotoSource, label string) photos.Source
 	}
 	f := ps.folders[e.Directory]
 	if f == nil {
-		f = photos.NewFolder(e.Directory)
+		f = photos.NewFolder(e.Directory).UseCache(ps.cache)
 		ps.folders[e.Directory] = f
 	}
 	return f
@@ -229,7 +230,6 @@ func (ps *photoSources) source(e config.PhotoSource, label string) photos.Source
 func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Frame, map[string]string, error) {
 	frames := map[string]*screens.Frame{}
 	tokens := map[string]string{}
-	psrc := photoSources{client: client}
 	sources := map[string]*calendar.Source{}
 	var cache *photos.Cache
 	if cfg.PhotoCacheDir != "" {
@@ -239,6 +239,7 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 			slog.Warn("photo cache unusable; running without it", "dir", cfg.PhotoCacheDir, "err", err)
 		}
 	}
+	psrc := photoSources{client: client, cache: cache}
 
 	names := make([]string, 0, len(cfg.Frames))
 	for n := range cfg.Frames {
@@ -281,6 +282,7 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 			Loc:      fc.Location(),
 			Cache:    cache,
 			Chyron:   fc.Chyron,
+			Misfit:   fc.MisfitMode(),
 			Country:  country,
 		}
 		tokens[name] = fc.Token.Value

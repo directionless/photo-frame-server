@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -343,6 +344,68 @@ func TestPrepareCovers(t *testing.T) {
 	}
 }
 
+// solidJPEG returns a w×h JPEG of one colour.
+func solidJPEG(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(img.Pix); i += 4 {
+		copy(img.Pix[i:], []byte{c.R, c.G, c.B, c.A})
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 100}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func isWhite(c color.Color) bool {
+	r, g, b, _ := c.RGBA()
+	return r>>8 > 250 && g>>8 > 250 && b>>8 > 250
+}
+
+func TestPrepareContainSquare(t *testing.T) {
+	body := solidJPEG(t, 100, 100, color.RGBA{255, 0, 0, 255})
+	img, _, err := PrepareContain(bytes.NewReader(body), image.Pt(800, 480))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds() != image.Rect(0, 0, 800, 480) {
+		t.Fatalf("size %v", img.Bounds())
+	}
+	if r, g, b, _ := img.At(400, 240).RGBA(); r>>8 < 240 || g>>8 > 15 || b>>8 > 15 {
+		t.Errorf("centre %d,%d,%d, want red", r>>8, g>>8, b>>8)
+	}
+	for _, x := range []int{100, 700} {
+		if !isWhite(img.At(x, 240)) {
+			t.Errorf("(%d,240) = %v, want white", x, img.At(x, 240))
+		}
+	}
+}
+
+func TestPrepareContainOrientation(t *testing.T) {
+	body := jpegWithOrientation(t, 40, 20, 6, binary.LittleEndian)
+	img, _, err := PrepareContain(bytes.NewReader(body), image.Pt(800, 480))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Displayed 20×40: 240×480 in the middle, white either side.
+	if !isWhite(img.At(200, 240)) || !isWhite(img.At(600, 240)) {
+		t.Error("want white beside a portrait photo")
+	}
+	if isWhite(img.At(400, 240)) {
+		t.Error("photo missing from the middle")
+	}
+}
+
+func TestPrepareContainRejectsHuge(t *testing.T) {
+	old := maxPixels
+	maxPixels = 100
+	defer func() { maxPixels = old }()
+	if _, _, err := PrepareContain(bytes.NewReader(jpegWithOrientation(t, 40, 20, 0, nil)), image.Pt(800, 480)); err == nil {
+		t.Error("oversized photo accepted")
+	}
+}
+
 // plainReader hides Seek and ReadAt, like a network body.
 type plainReader struct{ r io.Reader }
 
@@ -434,5 +497,123 @@ func TestListKeepsLastGoodOnError(t *testing.T) {
 	got, err := f.List(context.Background())
 	if err != nil || !slices.Equal(photoNames(got), []string{"a.jpg"}) {
 		t.Errorf("after the folder vanished: %q, %v; want the last good listing", got, err)
+	}
+}
+
+func sizeByName(t *testing.T, f *Folder) map[string]image.Point {
+	t.Helper()
+	ps, err := f.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]image.Point{}
+	for _, p := range ps {
+		m[p.Name] = p.Size
+	}
+	return m
+}
+
+func TestFolderSizes(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "wide.jpg", jpegWithOrientation(t, 40, 20, 0, nil))
+	writeFile(t, dir, "tall.jpg", jpegWithOrientation(t, 20, 40, 0, nil))
+	writeFile(t, dir, "turned.jpg", jpegWithOrientation(t, 40, 20, 6, binary.BigEndian))
+	got := sizeByName(t, NewFolder(dir))
+	want := map[string]image.Point{"wide.jpg": image.Pt(40, 20), "tall.jpg": image.Pt(20, 40), "turned.jpg": image.Pt(20, 40)}
+	if !maps.Equal(got, want) {
+		t.Errorf("sizes %v, want %v", got, want)
+	}
+}
+
+// countHeaders replaces readHeader with a counting wrapper for the test.
+func countHeaders(t *testing.T) *int {
+	t.Helper()
+	var n int
+	orig := readHeader
+	readHeader = func(p string) (image.Point, error) {
+		n++
+		return orig(p)
+	}
+	t.Cleanup(func() { readHeader = orig })
+	return &n
+}
+
+func TestFolderReadsHeadersOnce(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 40, 20, 0, nil))
+	writeFile(t, dir, "b.jpg", jpegWithOrientation(t, 20, 40, 0, nil))
+	reads := countHeaders(t)
+	f := NewFolder(dir)
+	sizeByName(t, f)
+	f.listed = time.Time{}
+	sizeByName(t, f)
+	if *reads != 2 {
+		t.Errorf("%d header reads over two listings of 2 files, want 2", *reads)
+	}
+
+	cache := openTestCache(t, t.TempDir(), 1<<20)
+	*reads = 0
+	sizeByName(t, NewFolder(dir).UseCache(cache))
+	if *reads != 2 {
+		t.Fatalf("%d header reads filling the cache, want 2", *reads)
+	}
+	*reads = 0
+	got := sizeByName(t, NewFolder(dir).UseCache(cache))
+	if *reads != 0 {
+		t.Errorf("%d header reads with a warm cache, want 0", *reads)
+	}
+	if got["a.jpg"] != image.Pt(40, 20) {
+		t.Errorf("cached size %v, want 40x20", got["a.jpg"])
+	}
+}
+
+func TestFolderRereadsEditedFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 40, 20, 0, nil))
+	f := NewFolder(dir)
+	if got := sizeByName(t, f)["a.jpg"]; got != image.Pt(40, 20) {
+		t.Fatalf("size %v, want 40x20", got)
+	}
+	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 30, 60, 0, nil))
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "a.jpg"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	f.listed = time.Time{}
+	if got := sizeByName(t, f)["a.jpg"]; got != image.Pt(30, 60) {
+		t.Errorf("size %v after edit, want 30x60", got)
+	}
+}
+
+func TestFolderUnreadableHeader(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "bad.jpg", []byte("not an image"))
+	got := sizeByName(t, NewFolder(dir))
+	if sz, ok := got["bad.jpg"]; !ok || sz != (image.Point{}) {
+		t.Errorf("bad.jpg: size %v, listed %v; want zero size, listed", sz, ok)
+	}
+}
+
+func TestFolderRetriesFailedHeader(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 40, 20, 0, nil))
+	orig := readHeader
+	fail := true
+	readHeader = func(p string) (image.Point, error) {
+		if fail {
+			return image.Point{}, io.ErrUnexpectedEOF
+		}
+		return orig(p)
+	}
+	t.Cleanup(func() { readHeader = orig })
+	cache := openTestCache(t, t.TempDir(), 1<<20)
+	f := NewFolder(dir).UseCache(cache)
+	if got := sizeByName(t, f)["a.jpg"]; got != (image.Point{}) {
+		t.Fatalf("size %v after failed read, want zero", got)
+	}
+	fail = false
+	f.listed = time.Time{}
+	if got := sizeByName(t, f)["a.jpg"]; got != image.Pt(40, 20) {
+		t.Errorf("size %v after retry, want 40x20", got)
 	}
 }

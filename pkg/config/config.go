@@ -18,6 +18,7 @@ import (
 	"github.com/directionless/photo-frame-server/pkg/cron"
 	"github.com/directionless/photo-frame-server/pkg/device"
 	"github.com/directionless/photo-frame-server/pkg/mode"
+	"github.com/directionless/photo-frame-server/pkg/photos"
 	"github.com/directionless/photo-frame-server/pkg/tz"
 )
 
@@ -146,13 +147,15 @@ type Frame struct {
 	Photos        []PhotoSource `yaml:"photos"`
 	Calendars     []Secret      `yaml:"calendars"`
 	Chyron        bool          `yaml:"chyron"` // draw each photo's date and place on it
+	Misfit        string        `yaml:"misfit"` // crop, skip or pair: what to do with photos shaped for the other orientation
 
 	// CalendarSchedule is when the frame shows the calendar on its own.
 	CalendarSchedule []CalendarSlot `yaml:"calendar_schedule"`
 
-	loc   *time.Location
-	posix string
-	slots []mode.Slot
+	loc        *time.Location
+	posix      string
+	slots      []mode.Slot
+	misfitMode photos.Misfit
 }
 
 // CalendarURLs is Calendars' values, in order.
@@ -166,6 +169,9 @@ func (f Frame) CalendarURLs() []string {
 
 // Slots is CalendarSchedule, parsed. Set by Load.
 func (f Frame) Slots() []mode.Slot { return f.slots }
+
+// MisfitMode is Misfit, parsed. Set by Load.
+func (f Frame) MisfitMode() photos.Misfit { return f.misfitMode }
 
 // Location is the frame's time zone. Set by Load.
 func (f Frame) Location() *time.Location { return f.loc }
@@ -263,6 +269,9 @@ func (f *Frame) validate(name string) error {
 		if err := validateCalendarURL(c.Value); err != nil {
 			return fmt.Errorf("calendars[%d]: %w", i, err)
 		}
+	}
+	if f.misfitMode, err = photos.ParseMisfit(f.Misfit); err != nil {
+		return err
 	}
 	return f.validateSlots()
 }

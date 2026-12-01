@@ -15,7 +15,7 @@ import (
 // longer than photoBudget. A var so tests can shrink it.
 var prefetchLimit = 60 * time.Second
 
-// prefetchSlot holds a frame's prefetched photo: one finished image, keyed
+// prefetchSlot holds a frame's prefetched screen: one finished image, keyed
 // like the disk cache, and whether a prefetch is running.
 type prefetchSlot struct {
 	mu   sync.Mutex
@@ -34,11 +34,11 @@ func (s *prefetchSlot) get(key string) (Output, bool) {
 	return s.out, true
 }
 
-// startPrefetch prepares the photo the frame's next timer wake will show (pos
-// in list with seed) in the background, unless a prefetch is already running.
-// It never waits on the work.
-func (f *Frame) startPrefetch(list []photos.Photo, seed, pos uint32, size image.Point) {
-	next := photos.Pick(list, seed, pos)
+// startPrefetch prepares the screen the frame's next timer wake will show (the
+// first at or after pos in list with seed) in the background, unless a
+// prefetch is already running. It never waits on the work.
+func (f *Frame) startPrefetch(list []photos.Photo, seed, pos uint32, size image.Point, m photos.Misfit) {
+	next := photos.Screens(list, seed, pos, size, m, 1)
 	if len(next) == 0 {
 		return
 	}
@@ -63,7 +63,7 @@ func (f *Frame) startPrefetch(list []photos.Photo, seed, pos uint32, size image.
 	}()
 }
 
-func (f *Frame) prefetchPhoto(p photos.Photo, size image.Point) {
+func (f *Frame) prefetchPhoto(p photos.Screen, size image.Point) {
 	key := cacheKey(p, size, f.renderOptions())
 	if _, ok := f.prefetch.get(key); ok {
 		return
@@ -76,7 +76,7 @@ func (f *Frame) prefetchPhoto(p photos.Photo, size image.Point) {
 		if stage := errorStage(err); stage != "" {
 			metrics.PhotoErrors.WithLabelValues(f.Name, stage).Inc()
 		}
-		slog.Debug("prefetch failed", "frame", f.Name, "source", p.Source.String(), "photo", p.Name, "err", err)
+		slog.Debug("prefetch failed", "frame", f.Name, "photos", screenNames(p), "err", err)
 		return
 	}
 	// Kept even when it came from the disk cache, so the next wake doesn't

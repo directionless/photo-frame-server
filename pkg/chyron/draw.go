@@ -30,11 +30,19 @@ const (
 // dark with white text, or light with black text when the photo underneath is
 // bright.
 func Draw(img *image.RGBA, l Label) {
+	b := img.Bounds()
+	DrawScaled(img, l, min(b.Dx(), b.Dy()))
+}
+
+// DrawScaled is Draw with the bar and text scaled for a screen whose short
+// side is side pixels, rather than img's own. It suits painting onto a part
+// of a larger image; img may be a sub-image with bounds away from the origin.
+func DrawScaled(img *image.RGBA, l Label, side int) {
 	if l.Empty() {
 		return
 	}
 	b := img.Bounds()
-	k := float64(min(b.Dx(), b.Dy())) / designSide
+	k := float64(side) / designSide
 	barH := scaled(barHeight, k)
 	pad := scaled(padding, k)
 

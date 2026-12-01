@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"flag"
 	"image"
+	"image/draw"
+	"image/png"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -73,6 +78,12 @@ func tiffOf(ifd0 []ifd) []byte {
 // withGPS, a position in lower Manhattan.
 func exifPhoto(t *testing.T, date string, withGPS bool) []byte {
 	t.Helper()
+	return exifPhotoSized(t, 120, 90, date, withGPS)
+}
+
+// exifPhotoSized is exifPhoto at the given size.
+func exifPhotoSized(t *testing.T, w, h int, date string, withGPS bool) []byte {
+	t.Helper()
 	var ifd0 []ifd
 	if date != "" {
 		ifd0 = append(ifd0, ifd{tag: 0x8769, sub: []ifd{asciiTag(0x9003, date)}})
@@ -83,7 +94,7 @@ func exifPhoto(t *testing.T, date string, withGPS bool) []byte {
 			asciiTag(3, "W"), ratTag(4, 74, 1, 0, 1, 0, 1),
 		}})
 	}
-	b := jpegBytes(t, 120, 90)
+	b := jpegBytes(t, w, h)
 	if ifd0 == nil {
 		return b
 	}
@@ -163,7 +174,7 @@ func TestCacheKeyOptions(t *testing.T) {
 	p := photos.Photo{Fingerprint: "fp"}
 	size := image.Pt(800, 480)
 	key := func(chyron bool, country string) string {
-		return cacheKey(p, size, (&Frame{Chyron: chyron, Country: country}).renderOptions())
+		return cacheKey(single(p), size, (&Frame{Chyron: chyron, Country: country}).renderOptions())
 	}
 	if key(true, "US") == key(false, "US") {
 		t.Error("chyron on and off share a key")
@@ -178,9 +189,72 @@ func TestCacheKeyOptions(t *testing.T) {
 
 func TestCacheKeyNoSeparatorMimicry(t *testing.T) {
 	size := image.Pt(800, 480)
-	a := cacheKey(photos.Photo{Fingerprint: "a|b"}, size, "c")
-	b := cacheKey(photos.Photo{Fingerprint: "a"}, size, "b|c")
+	a := cacheKey(single(photos.Photo{Fingerprint: "a|b"}), size, "c")
+	b := cacheKey(single(photos.Photo{Fingerprint: "a"}), size, "b|c")
 	if a == b {
 		t.Error("moving a | between fields kept the key")
+	}
+}
+
+func single(p photos.Photo) photos.Screen { return photos.Screen{Photos: []photos.Photo{p}} }
+
+func TestRenderPairChyron(t *testing.T) {
+	dir := writeFiles(t, map[string][]byte{
+		"a.jpg": exifPhotoSized(t, 300, 400, "2024:07:04 12:00:00", true),
+		"b.jpg": exifPhotoSized(t, 300, 400, "2023:01:15 09:30:00", false),
+	})
+	f := newFrame(t, dir, nil)
+	f.Misfit, f.Chyron, f.Country = photos.MisfitPair, true, "US"
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 1, Valid: true}, at(14, 0), false)
+	img := decodeJPEG(t, out.Body)
+	rgba := image.NewRGBA(img.Bounds())
+	draw.Draw(rgba, rgba.Bounds(), img, img.Bounds().Min, draw.Src)
+	golden(t, "pair-chyron-landscape", rgba)
+}
+
+var update = flag.Bool("update", false, "rewrite golden images")
+
+// golden compares img with testdata/golden/name.png, or rewrites it with -update.
+func golden(t *testing.T, name string, img *image.RGBA) {
+	t.Helper()
+	path := filepath.Join("testdata", "golden", name+".png")
+	if *update {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update to create)", err)
+	}
+	want, err := png.Decode(f)
+	_ = f.Close() // read-only
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := img.Bounds()
+	if want.Bounds() != b {
+		t.Fatalf("golden size %v, got %v", want.Bounds(), b)
+	}
+	diff := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r1, g1, b1, _ := img.At(x, y).RGBA()
+			r2, g2, b2, _ := want.At(x, y).RGBA()
+			if r1 != r2 || g1 != g2 || b1 != b2 {
+				diff++
+			}
+		}
+	}
+	if diff > 0 {
+		t.Errorf("%d pixels differ from %s (run with -update to accept)", diff, path)
 	}
 }

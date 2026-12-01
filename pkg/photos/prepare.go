@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"io"
 
 	"golang.org/x/image/draw"
@@ -27,6 +28,51 @@ var renderSlot = make(chan struct{}, 1)
 // cheaply to about twice the target, resizes well from there, and rotates
 // only the small result.
 func Prepare(r io.Reader, size image.Point) (*image.RGBA, Meta, error) {
+	return decodeWith(r, func(img image.Image, o int) *image.RGBA {
+		target := size
+		if o >= 5 { // rotated 90°: scale to the swapped size, rotate after
+			target = image.Pt(size.Y, size.X)
+		}
+		out := scaleTo(img, coverRect(img.Bounds(), target), target)
+		return orientRGBA(out, o)
+	})
+}
+
+// PrepareContain reads a photo from r and returns an image of exactly size
+// with the whole photo, its EXIF orientation applied, scaled to fit inside and
+// centred on white, along with the photo's EXIF metadata. It shares Prepare's
+// header, size-limit and decode handling.
+func PrepareContain(r io.Reader, size image.Point) (*image.RGBA, Meta, error) {
+	return decodeWith(r, func(img image.Image, o int) *image.RGBA {
+		b := img.Bounds()
+		w, h := b.Dx(), b.Dy()
+		if o >= 5 { // displayed with width and height swapped
+			w, h = h, w
+		}
+		fw, fh := size.X, size.Y
+		if w*size.Y > h*size.X { // wider than the frame: fit the width
+			fh = max(1, min(size.Y, (h*size.X+w/2)/w))
+		} else {
+			fw = max(1, min(size.X, (w*size.Y+h/2)/h))
+		}
+		target := image.Pt(fw, fh)
+		if o >= 5 {
+			target = image.Pt(fh, fw)
+		}
+		photo := orientRGBA(scaleTo(img, b, target), o)
+
+		out := image.NewRGBA(image.Rectangle{Max: size})
+		draw.Draw(out, out.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+		at := image.Pt((size.X-fw)/2, (size.Y-fh)/2)
+		draw.Draw(out, image.Rectangle{Min: at, Max: at.Add(image.Pt(fw, fh))}, photo, photo.Bounds().Min, draw.Src)
+		return out
+	})
+}
+
+// decodeWith peeks r's header, enforces the pixel limit, holds the render slot
+// while it decodes the photo, and has render turn the decoded image and its
+// EXIF orientation into the result.
+func decodeWith(r io.Reader, render func(img image.Image, orientation int) *image.RGBA) (*image.RGBA, Meta, error) {
 	br := bufio.NewReaderSize(r, headerPeek)
 	head, err := br.Peek(headerPeek)
 	if err != nil && err != io.EOF && err != bufio.ErrBufferFull {
@@ -43,11 +89,6 @@ func Prepare(r io.Reader, size image.Point) (*image.RGBA, Meta, error) {
 		return nil, Meta{}, fmt.Errorf("%d×%d is over the %d MP limit", cfg.Width, cfg.Height, maxPixels/1_000_000)
 	}
 	meta := ReadMeta(head)
-	o := meta.Orientation
-	target := size
-	if o >= 5 { // rotated 90°: scale to the swapped size, rotate after
-		target = image.Pt(size.Y, size.X)
-	}
 
 	renderSlot <- struct{}{}
 	defer func() { <-renderSlot }()
@@ -55,7 +96,12 @@ func Prepare(r io.Reader, size image.Point) (*image.RGBA, Meta, error) {
 	if err != nil {
 		return nil, Meta{}, fmt.Errorf("decode: %w", err)
 	}
-	src := coverRect(img.Bounds(), target)
+	return render(img, meta.Orientation), meta, nil
+}
+
+// scaleTo resizes the src part of img to a new image of size target: cheaply to
+// about twice the target first when src is much larger, then well.
+func scaleTo(img image.Image, src image.Rectangle, target image.Point) *image.RGBA {
 	if src.Dx() > 2*target.X && src.Dy() > 2*target.Y {
 		mid := image.NewRGBA(image.Rect(0, 0, 2*target.X, 2*target.Y))
 		draw.ApproxBiLinear.Scale(mid, mid.Bounds(), img, src, draw.Src, nil)
@@ -63,7 +109,7 @@ func Prepare(r io.Reader, size image.Point) (*image.RGBA, Meta, error) {
 	}
 	out := image.NewRGBA(image.Rectangle{Max: target})
 	draw.CatmullRom.Scale(out, out.Bounds(), img, src, draw.Src, nil)
-	return orientRGBA(out, o), meta, nil
+	return out
 }
 
 // coverRect is the centered part of b with size's aspect ratio, at least one

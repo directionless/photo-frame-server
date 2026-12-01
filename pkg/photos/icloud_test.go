@@ -3,6 +3,7 @@ package photos
 import (
 	"bytes"
 	"context"
+	"image"
 	"io"
 	"log/slog"
 	"net/http"
@@ -318,8 +319,8 @@ func TestICloudList(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	want := []Photo{
-		{Source: at.album, Name: guid1, Fingerprint: "icloud:big1checksum", Taken: time.Date(2025, 12, 29, 12, 47, 16, 0, time.UTC)},
-		{Source: at.album, Name: guid2, Fingerprint: "icloud:big2checksum", Taken: time.Date(2025, 12, 30, 8, 1, 2, 0, time.UTC)},
+		{Source: at.album, Name: guid1, Fingerprint: "icloud:big1checksum", Taken: time.Date(2025, 12, 29, 12, 47, 16, 0, time.UTC), Size: image.Pt(6192, 4128)},
+		{Source: at.album, Name: guid2, Fingerprint: "icloud:big2checksum", Taken: time.Date(2025, 12, 30, 8, 1, 2, 0, time.UTC), Size: image.Pt(2048, 1536)},
 	}
 	if !slices.Equal(ps, want) {
 		t.Errorf("List = %+v, want %+v", ps, want)
@@ -428,6 +429,33 @@ func TestICloudTakenMissingOrBad(t *testing.T) {
 				t.Errorf("%q: other photo lost its Taken", date)
 			}
 		}
+	}
+}
+
+func TestICloudListingSizes(t *testing.T) {
+	at := newAlbumTest(t)
+	at.apple.set(func(f *fakeApple) {
+		f.stream = `{"streamName": "S", "photos": [
+{"photoGuid": "` + guid1 + `", "derivatives": {
+ "342": {"checksum": "small", "width": "342", "height": "512"},
+ "2304": {"checksum": "big", "width": "1536", "height": "2304"}}},
+{"photoGuid": "` + guid2 + `", "derivatives": {
+ "2304": {"checksum": "nowidth", "height": "2304"}}}]}`
+	})
+	ps, err := at.album.List(context.Background())
+	at.noTokenErr(err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]image.Point{}
+	for _, p := range ps {
+		got[p.Name] = p.Size
+	}
+	if want := image.Pt(1536, 2304); got[guid1] != want {
+		t.Errorf("sized photo: Size = %v, want %v", got[guid1], want)
+	}
+	if got[guid2] != (image.Point{}) {
+		t.Errorf("photo without width: Size = %v, want zero", got[guid2])
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/config"
+	"github.com/directionless/photo-frame-server/pkg/photos"
 )
 
 func writeConfig(t *testing.T, emulator bool, timezone string) string {
@@ -401,6 +402,36 @@ func TestFrameChyronAndCountry(t *testing.T) {
 	}
 	if off := frames["off"]; off.Chyron || off.Country != "" {
 		t.Errorf("off: Chyron=%v Country=%q, want false, empty", off.Chyron, off.Country)
+	}
+}
+
+func TestFrameMisfit(t *testing.T) {
+	dir := t.TempDir()
+	body := fmt.Sprintf(`frames:
+  pair:
+    type: esp32-photoframe
+    device: reterminal-e1002
+    token: t
+    timezone: UTC
+    photo_schedule: ["0 * *"]
+    misfit: pair
+    photos:
+      - directory: %s
+`, dir)
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames, _, err := newFrames(cfg, http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := frames["pair"].Misfit; got != photos.MisfitPair {
+		t.Errorf("Misfit = %v, want pair", got)
 	}
 }
 

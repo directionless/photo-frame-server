@@ -2,13 +2,17 @@ package photos
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -160,6 +164,33 @@ func (c *Cache) Put(key string, body []byte, contentType string) {
 	if err := c.write(key, body, contentType); err != nil {
 		slog.Warn("photo cache write failed", "err", err)
 	}
+}
+
+// shapeKey is the cache key of a photo's size: the hex SHA-256 of
+// "shape|" and its fingerprint.
+func shapeKey(fingerprint string) string {
+	h := sha256.Sum256([]byte("shape|" + fingerprint))
+	return hex.EncodeToString(h[:])
+}
+
+// Shape returns the displayed size remembered for a photo fingerprint.
+func (c *Cache) Shape(fingerprint string) (image.Point, bool) {
+	body, _, ok := c.Get(shapeKey(fingerprint))
+	if !ok {
+		return image.Point{}, false
+	}
+	w, h, ok := strings.Cut(string(body), "x")
+	wi, werr := strconv.Atoi(w)
+	hi, herr := strconv.Atoi(h)
+	if !ok || werr != nil || herr != nil || wi <= 0 || hi <= 0 {
+		return image.Point{}, false
+	}
+	return image.Pt(wi, hi), true
+}
+
+// PutShape remembers a photo's displayed size under its fingerprint.
+func (c *Cache) PutShape(fingerprint string, size image.Point) {
+	c.Put(shapeKey(fingerprint), []byte(strconv.Itoa(size.X)+"x"+strconv.Itoa(size.Y)), "text/plain")
 }
 
 func (c *Cache) write(key string, body []byte, contentType string) error {

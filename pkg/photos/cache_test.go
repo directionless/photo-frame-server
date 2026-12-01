@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"image"
 	"os"
 	"path/filepath"
 	"testing"
@@ -244,5 +245,21 @@ func TestCacheOpenSkipsUnreadableSubfolder(t *testing.T) {
 	}
 	if _, _, ok := c.Get(k); !ok {
 		t.Error("entry beside the unreadable folder lost")
+	}
+}
+
+func TestCacheShapeRoundTrip(t *testing.T) {
+	c := openTestCache(t, t.TempDir(), 1<<20)
+	c.PutShape("file:/a:1:2", image.Pt(3, 4))
+	if got, ok := c.Shape("file:/a:1:2"); !ok || got != image.Pt(3, 4) {
+		t.Errorf("Shape = %v, %v; want 3x4, true", got, ok)
+	}
+	if _, ok := c.Shape("file:/b:1:2"); ok {
+		t.Error("unknown fingerprint hit")
+	}
+	var nilCache *Cache
+	nilCache.PutShape("file:/a:1:2", image.Pt(3, 4))
+	if _, ok := nilCache.Shape("file:/a:1:2"); ok {
+		t.Error("nil cache hit")
 	}
 }

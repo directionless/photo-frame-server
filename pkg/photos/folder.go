@@ -3,7 +3,11 @@
 package photos
 
 import (
+	"bytes"
 	"context"
+	"image"
+	_ "image/jpeg" // register the decoders DecodeConfig uses
+	_ "image/png"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -33,13 +37,49 @@ var skipDirs = map[string]bool{"@eaDir": true, "#recycle": true, "#snapshot": tr
 type Folder struct {
 	root string
 
+	cache *Cache
+
 	mu     sync.Mutex
 	photos []Photo
 	listed time.Time
+	sizes  map[string]image.Point // fingerprint to size, from the last listing
 }
 
 // NewFolder returns a Folder rooted at root.
 func NewFolder(root string) *Folder { return &Folder{root: root} }
+
+// UseCache has the folder remember photo sizes in c, so a restart doesn't
+// re-read every header. A nil c keeps them in memory only. It returns f.
+func (f *Folder) UseCache(c *Cache) *Folder {
+	f.cache = c
+	return f
+}
+
+// readHeader reads a photo's displayed size; a variable so tests can count
+// reads.
+var readHeader = headerSize
+
+// headerSize returns the displayed size of the photo at path, after its EXIF
+// orientation, from its first headerPeek bytes.
+func headerSize(path string) (image.Point, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return image.Point{}, err
+	}
+	defer file.Close()
+	head, err := io.ReadAll(io.LimitReader(file, headerPeek))
+	if err != nil {
+		return image.Point{}, err
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(head))
+	if err != nil {
+		return image.Point{}, err
+	}
+	if ReadMeta(head).Orientation >= 5 {
+		return image.Pt(cfg.Height, cfg.Width), nil
+	}
+	return image.Pt(cfg.Width, cfg.Height), nil
+}
 
 // String is the folder's path.
 func (f *Folder) String() string { return f.root }
@@ -65,6 +105,8 @@ func (f *Folder) List(context.Context) ([]Photo, error) {
 		return nil, err
 	}
 	photos := []Photo{}
+	sizes := map[string]image.Point{}
+	reads, took := 0, time.Duration(0)
 	err = filepath.WalkDir(f.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == f.root {
@@ -92,12 +134,31 @@ func (f *Folder) List(context.Context) ([]Photo, error) {
 			slog.Warn("skipping unreadable path in photo folder", "folder", f.root, "path", p, "err", err)
 			return nil
 		}
-		photos = append(photos, Photo{
-			Source: f,
-			Name:   filepath.ToSlash(rel),
-			Fingerprint: "file:" + filepath.Join(abs, rel) + ":" + strconv.FormatInt(info.Size(), 10) +
-				":" + strconv.FormatInt(info.ModTime().UnixNano(), 10),
-		})
+		fp := "file:" + filepath.Join(abs, rel) + ":" + strconv.FormatInt(info.Size(), 10) +
+			":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+		size, ok := f.sizes[fp]
+		if !ok {
+			size, ok = f.cache.Shape(fp)
+		}
+		if !ok {
+			reads++
+			t0 := time.Now()
+			var herr error
+			size, herr = readHeader(p)
+			took += time.Since(t0)
+			if herr != nil {
+				reads--
+				// Not remembered, so the next listing tries again.
+				slog.Debug("can't read photo size", "folder", f.root, "path", p, "err", herr)
+				size = image.Point{}
+			} else {
+				f.cache.PutShape(fp, size)
+				sizes[fp] = size
+			}
+		} else {
+			sizes[fp] = size
+		}
+		photos = append(photos, Photo{Source: f, Name: filepath.ToSlash(rel), Fingerprint: fp, Size: size})
 		return nil
 	})
 	if err != nil {
@@ -107,8 +168,11 @@ func (f *Folder) List(context.Context) ([]Photo, error) {
 		}
 		return nil, err
 	}
+	if reads > 0 {
+		slog.Info("read photo headers", "folder", f.root, "count", reads, "took", took)
+	}
 	slices.SortFunc(photos, func(a, b Photo) int { return strings.Compare(a.Name, b.Name) })
-	f.photos, f.listed = photos, time.Now()
+	f.photos, f.listed, f.sizes = photos, time.Now(), sizes
 	metrics.Activity(metrics.PhotoList)
 	return photos, nil
 }
