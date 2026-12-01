@@ -1,6 +1,7 @@
 image:
   repository: ghcr.io/directionless/photo-frame-server
-  # Defaults to the chart's appVersion.
+  # Defaults to the chart's appVersion, which a released chart sets to its
+  # own version. Set it when installing the chart from a git checkout.
   tag: ""
   pullPolicy: IfNotPresent
 

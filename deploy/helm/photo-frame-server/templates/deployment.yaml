@@ -31,6 +31,8 @@ spec:
         {{- end }}
       {{- end }}
     spec:
+      # The server never talks to the Kubernetes API.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         seccompProfile:

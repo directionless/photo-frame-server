@@ -24,6 +24,8 @@ want '- -secrets-dir'
 want 'mountPath: /etc/photo-frame-server/secrets$'
 want '- /etc/photo-frame-server/config/config.yaml'
 lacks '^ *subPath:'
+want 'automountServiceAccountToken: false'
+want 'helm.sh/chart: photo-frame-server-0.0.0-dev'
 
 # The config the chart renders must load in the server.
 tmp=$(mktemp -d)
