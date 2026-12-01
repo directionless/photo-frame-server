@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -434,5 +435,99 @@ func TestListKeepsLastGoodOnError(t *testing.T) {
 	got, err := f.List(context.Background())
 	if err != nil || !slices.Equal(photoNames(got), []string{"a.jpg"}) {
 		t.Errorf("after the folder vanished: %q, %v; want the last good listing", got, err)
+	}
+}
+
+func sizeByName(t *testing.T, f *Folder) map[string]image.Point {
+	t.Helper()
+	ps, err := f.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]image.Point{}
+	for _, p := range ps {
+		m[p.Name] = p.Size
+	}
+	return m
+}
+
+func TestFolderSizes(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "wide.jpg", jpegWithOrientation(t, 40, 20, 0, nil))
+	writeFile(t, dir, "tall.jpg", jpegWithOrientation(t, 20, 40, 0, nil))
+	writeFile(t, dir, "turned.jpg", jpegWithOrientation(t, 40, 20, 6, binary.BigEndian))
+	got := sizeByName(t, NewFolder(dir))
+	want := map[string]image.Point{"wide.jpg": image.Pt(40, 20), "tall.jpg": image.Pt(20, 40), "turned.jpg": image.Pt(20, 40)}
+	if !maps.Equal(got, want) {
+		t.Errorf("sizes %v, want %v", got, want)
+	}
+}
+
+// countHeaders replaces readHeader with a counting wrapper for the test.
+func countHeaders(t *testing.T) *int {
+	t.Helper()
+	var n int
+	orig := readHeader
+	readHeader = func(p string) (image.Point, error) {
+		n++
+		return orig(p)
+	}
+	t.Cleanup(func() { readHeader = orig })
+	return &n
+}
+
+func TestFolderReadsHeadersOnce(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 40, 20, 0, nil))
+	writeFile(t, dir, "b.jpg", jpegWithOrientation(t, 20, 40, 0, nil))
+	reads := countHeaders(t)
+	f := NewFolder(dir)
+	sizeByName(t, f)
+	f.listed = time.Time{}
+	sizeByName(t, f)
+	if *reads != 2 {
+		t.Errorf("%d header reads over two listings of 2 files, want 2", *reads)
+	}
+
+	cache := openTestCache(t, t.TempDir(), 1<<20)
+	*reads = 0
+	sizeByName(t, NewFolder(dir).UseCache(cache))
+	if *reads != 2 {
+		t.Fatalf("%d header reads filling the cache, want 2", *reads)
+	}
+	*reads = 0
+	got := sizeByName(t, NewFolder(dir).UseCache(cache))
+	if *reads != 0 {
+		t.Errorf("%d header reads with a warm cache, want 0", *reads)
+	}
+	if got["a.jpg"] != image.Pt(40, 20) {
+		t.Errorf("cached size %v, want 40x20", got["a.jpg"])
+	}
+}
+
+func TestFolderRereadsEditedFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 40, 20, 0, nil))
+	f := NewFolder(dir)
+	if got := sizeByName(t, f)["a.jpg"]; got != image.Pt(40, 20) {
+		t.Fatalf("size %v, want 40x20", got)
+	}
+	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 30, 60, 0, nil))
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "a.jpg"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	f.listed = time.Time{}
+	if got := sizeByName(t, f)["a.jpg"]; got != image.Pt(30, 60) {
+		t.Errorf("size %v after edit, want 30x60", got)
+	}
+}
+
+func TestFolderUnreadableHeader(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "bad.jpg", []byte("not an image"))
+	got := sizeByName(t, NewFolder(dir))
+	if sz, ok := got["bad.jpg"]; !ok || sz != (image.Point{}) {
+		t.Errorf("bad.jpg: size %v, listed %v; want zero size, listed", sz, ok)
 	}
 }

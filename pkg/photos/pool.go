@@ -47,7 +47,7 @@ func (p *Pool) List(ctx context.Context) (photos []Photo, hash uint32, failed bo
 			}
 			seen[ph.Fingerprint] = true
 			photos = append(photos, ph)
-			h.Write([]byte(strconv.Itoa(i) + "\x00" + ph.Name + "\n"))
+			h.Write([]byte(strconv.Itoa(i) + "\x00" + ph.Name + "\x00" + strconv.Itoa(ph.Size.X) + "x" + strconv.Itoa(ph.Size.Y) + "\n"))
 		}
 	}
 	return photos, h.Sum32(), failed

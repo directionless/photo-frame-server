@@ -3,6 +3,7 @@ package photos
 import (
 	"context"
 	"errors"
+	"image"
 	"io"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ type fakeSource struct {
 	name  string
 	names []string
 	fps   map[string]string
+	sizes map[string]image.Point
 	err   error
 }
 
@@ -27,7 +29,7 @@ func (s *fakeSource) List(context.Context) ([]Photo, error) {
 		if v, ok := s.fps[n]; ok {
 			fp = v
 		}
-		out = append(out, Photo{Source: s, Name: n, Fingerprint: fp})
+		out = append(out, Photo{Source: s, Name: n, Fingerprint: fp, Size: s.sizes[n]})
 	}
 	return out, s.err
 }
@@ -105,5 +107,19 @@ func TestPoolString(t *testing.T) {
 	p := NewPool(&fakeSource{name: "/photos/a"}, &fakeSource{name: "iCloud album x"})
 	if got, want := p.String(), "/photos/a, iCloud album x"; got != want {
 		t.Errorf("String = %q, want %q", got, want)
+	}
+}
+
+func TestPoolHashCoversSize(t *testing.T) {
+	a := &fakeSource{name: "s", names: []string{"x", "y"}, sizes: map[string]image.Point{"x": image.Pt(40, 20)}}
+	b := &fakeSource{name: "s", names: []string{"x", "y"}, sizes: map[string]image.Point{"x": image.Pt(20, 40)}}
+	_, ha, _ := NewPool(a).List(context.Background())
+	_, hb, _ := NewPool(b).List(context.Background())
+	if ha == hb {
+		t.Error("hash ignores photo sizes")
+	}
+	_, ha2, _ := NewPool(a).List(context.Background())
+	if ha != ha2 {
+		t.Error("hash not stable")
 	}
 }
