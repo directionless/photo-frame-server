@@ -531,3 +531,27 @@ func TestFolderUnreadableHeader(t *testing.T) {
 		t.Errorf("bad.jpg: size %v, listed %v; want zero size, listed", sz, ok)
 	}
 }
+
+func TestFolderRetriesFailedHeader(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.jpg", jpegWithOrientation(t, 40, 20, 0, nil))
+	orig := readHeader
+	fail := true
+	readHeader = func(p string) (image.Point, error) {
+		if fail {
+			return image.Point{}, io.ErrUnexpectedEOF
+		}
+		return orig(p)
+	}
+	t.Cleanup(func() { readHeader = orig })
+	cache := openTestCache(t, t.TempDir(), 1<<20)
+	f := NewFolder(dir).UseCache(cache)
+	if got := sizeByName(t, f)["a.jpg"]; got != (image.Point{}) {
+		t.Fatalf("size %v after failed read, want zero", got)
+	}
+	fail = false
+	f.listed = time.Time{}
+	if got := sizeByName(t, f)["a.jpg"]; got != image.Pt(40, 20) {
+		t.Errorf("size %v after retry, want 40x20", got)
+	}
+}

@@ -106,7 +106,7 @@ func (f *Folder) List(context.Context) ([]Photo, error) {
 	}
 	photos := []Photo{}
 	sizes := map[string]image.Point{}
-	reads, start := 0, time.Now()
+	reads, took := 0, time.Duration(0)
 	err = filepath.WalkDir(f.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == f.root {
@@ -142,15 +142,21 @@ func (f *Folder) List(context.Context) ([]Photo, error) {
 		}
 		if !ok {
 			reads++
+			t0 := time.Now()
 			var herr error
-			if size, herr = readHeader(p); herr != nil {
+			size, herr = readHeader(p)
+			took += time.Since(t0)
+			if herr != nil {
+				// Not remembered, so the next listing tries again.
 				slog.Debug("can't read photo size", "folder", f.root, "path", p, "err", herr)
 				size = image.Point{}
 			} else {
 				f.cache.PutShape(fp, size)
+				sizes[fp] = size
 			}
+		} else {
+			sizes[fp] = size
 		}
-		sizes[fp] = size
 		photos = append(photos, Photo{Source: f, Name: filepath.ToSlash(rel), Fingerprint: fp, Size: size})
 		return nil
 	})
@@ -162,7 +168,7 @@ func (f *Folder) List(context.Context) ([]Photo, error) {
 		return nil, err
 	}
 	if reads > 0 {
-		slog.Info("read photo headers", "folder", f.root, "count", reads, "took", time.Since(start))
+		slog.Info("read photo headers", "folder", f.root, "count", reads, "took", took)
 	}
 	slices.SortFunc(photos, func(a, b Photo) int { return strings.Compare(a.Name, b.Name) })
 	f.photos, f.listed, f.sizes = photos, time.Now(), sizes
