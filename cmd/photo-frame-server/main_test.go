@@ -119,6 +119,39 @@ func TestMetrics(t *testing.T) {
 	}
 }
 
+func TestIndex(t *testing.T) {
+	for _, emu := range []bool{false, true} {
+		srv := server(t, emu)
+		code, body := fetch(t, srv, "/", nil)
+		if code != 200 {
+			t.Fatalf("emulator=%v: %d", emu, code)
+		}
+		for _, want := range []string{
+			"https://github.com/directionless/photo-frame-server",
+			"<code>" + srv.URL + "/frame/x</code>",
+			"reterminal-e1002",
+			"1Password",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("emulator=%v: index lacks %q", emu, want)
+			}
+		}
+		if got := strings.Contains(body, `href="/emulator/x"`); got != emu {
+			t.Errorf("emulator=%v: emulator link shown=%v", emu, got)
+		}
+		if strings.Contains(body, "tok<") || strings.Contains(body, ">tok") {
+			t.Errorf("index shows the token")
+		}
+	}
+	if code, _ := fetch(t, server(t, false), "/nope", nil); code != 404 {
+		t.Errorf("/nope: %d", code)
+	}
+	code, body := fetch(t, server(t, false), "/", map[string]string{"X-Forwarded-Proto": "https"})
+	if code != 200 || !strings.Contains(body, "<code>https://") {
+		t.Errorf("X-Forwarded-Proto not honored: %d", code)
+	}
+}
+
 func TestEmulatorMount(t *testing.T) {
 	if code, _ := fetch(t, server(t, false), "/emulator/x", nil); code != 404 {
 		t.Errorf("emulator off: %d", code)

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>photo-frame-server</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 24px auto; max-width: 720px; padding: 0 16px; line-height: 1.5; }
+  h1 { margin-bottom: 4px; }
+  .version { color: GrayText; font-size: 14px; margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid #8884; vertical-align: top; }
+  th { color: GrayText; font-weight: normal; }
+  code { font-family: ui-monospace, monospace; word-break: break-all; }
+  .note { background: #8881; border-left: 3px solid #888; padding: 8px 12px; }
+  footer { margin-top: 32px; color: GrayText; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>photo-frame-server</h1>
+<p class="version">{{.Version}}</p>
+
+<p>
+  This server feeds e-paper picture frames: photos on a schedule, and a
+  calendar when the frame's button is pressed. Frames fetch their next image
+  from the URLs below. There is nothing to click here for day-to-day use.
+</p>
+<p>
+  Docs, setup and design notes:
+  <a href="https://github.com/directionless/photo-frame-server">github.com/directionless/photo-frame-server</a>.
+</p>
+
+<h2>Frames</h2>
+{{if .Frames}}
+<table>
+  <tr><th>Frame</th><th>Device</th><th>Image URL</th>{{if .Emulator}}<th>Emulator</th>{{end}}</tr>
+  {{range .Frames}}
+  <tr>
+    <td>{{.Name}}</td>
+    <td>{{.Device}}</td>
+    <td><code>{{.URL}}</code></td>
+    {{if $.Emulator}}<td><a href="/emulator/{{.Name}}">open</a></td>{{end}}
+  </tr>
+  {{end}}
+</table>
+<p class="note">
+  Each frame's URL needs its access token (sent as
+  <code>Authorization: Bearer &lt;token&gt;</code>). The tokens aren't shown
+  here: look them up in 1Password.
+</p>
+{{else}}
+<p>No frames are configured.</p>
+{{end}}
+
+<footer><a href="/metrics">metrics</a> · <a href="/healthz">healthz</a></footer>
+</body>
+</html>

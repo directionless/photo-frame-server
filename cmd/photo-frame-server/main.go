@@ -302,6 +302,7 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 	if cfg.Emulator {
 		mux.Handle("/emulator/", emulator.Handler(server, frames))
 	}
+	mux.Handle("GET /{$}", indexHandler(frames, cfg.Emulator))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok\n") // a probe that hung up: nothing to do
 	})
