@@ -21,6 +21,7 @@ type prefetchSource struct {
 	mu     sync.Mutex
 	list   []photos.Photo
 	body   []byte
+	size   image.Point // what the listing says each photo measures; zero for unknown
 	opened []string
 	hook   func(n int) error
 }
@@ -47,7 +48,7 @@ func (s *prefetchSource) Open(_ context.Context, p photos.Photo) (io.ReadCloser,
 func (s *prefetchSource) add(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.list = append(s.list, photos.Photo{Source: s, Name: name, Fingerprint: name})
+	s.list = append(s.list, photos.Photo{Source: s, Name: name, Fingerprint: name, Size: s.size})
 }
 
 func (s *prefetchSource) opens() []string {
@@ -226,8 +227,26 @@ func TestPrefetchFillsDiskCache(t *testing.T) {
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	f.waitPrefetch()
 	list, _ := photoListing(t, src)
-	next := photos.Pick(list, st.Seed, st.Pos+1)[0]
+	next := photos.Screens(list, st.Seed, st.Pos+1, landscape, photos.MisfitCrop, 1)[0]
 	if _, _, ok := cache.Get(cacheKey(next, landscape, "")); !ok {
-		t.Errorf("prefetched %s is not in the disk cache", next.Name)
+		t.Errorf("prefetched %v is not in the disk cache", screenNames(next))
+	}
+}
+
+func TestPrefetchAfterPair(t *testing.T) {
+	src := &prefetchSource{body: jpegBytes(t, 90, 120), size: image.Pt(90, 120)}
+	for _, n := range []string{"a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg"} {
+		src.add(n)
+	}
+	f := cachedFrame(t, src, nil)
+	f.Misfit = photos.MisfitPair
+	hits := cacheCount(f.Name, "hit_prefetch")
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	f.waitPrefetch()
+	st.Pos++
+	renderState(f, st)
+	f.waitPrefetch()
+	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 1 {
+		t.Errorf("hit_prefetch rose by %v, want 1", v)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -545,22 +546,197 @@ func TestRenderPhotoCacheSizes(t *testing.T) {
 }
 
 func TestCacheKey(t *testing.T) {
+	size := image.Pt(800, 480)
 	p := photos.Photo{Name: "a.jpg", Fingerprint: "fp"}
-	k := cacheKey(p, image.Pt(800, 480), "")
+	k := cacheKey(single(p), size, "")
 	if len(k) != 64 {
 		t.Errorf("key %q is not hex SHA-256", k)
 	}
 	same := photos.Photo{Name: "elsewhere/a.jpg", Fingerprint: "fp"}
-	if cacheKey(same, image.Pt(800, 480), "") != k {
+	if cacheKey(single(same), size, "") != k {
 		t.Error("same fingerprint through another name gave another key")
 	}
+	a, b := photos.Photo{Fingerprint: "a"}, photos.Photo{Fingerprint: "b"}
+	pair := func(x, y photos.Photo) photos.Screen {
+		return photos.Screen{Layout: photos.Pair, Photos: []photos.Photo{x, y}}
+	}
 	for name, other := range map[string]string{
-		"fingerprint": cacheKey(photos.Photo{Fingerprint: "fp2"}, image.Pt(800, 480), ""),
-		"orientation": cacheKey(p, image.Pt(480, 800), ""),
-		"options":     cacheKey(p, image.Pt(800, 480), "chyron"),
+		"fingerprint": cacheKey(single(photos.Photo{Fingerprint: "fp2"}), size, ""),
+		"orientation": cacheKey(single(p), image.Pt(480, 800), ""),
+		"options":     cacheKey(single(p), size, "chyron"),
+		"layout":      cacheKey(photos.Screen{Layout: photos.Contain, Photos: []photos.Photo{p}}, size, ""),
 	} {
 		if other == k {
 			t.Errorf("%s change kept the key", name)
 		}
+	}
+	if cacheKey(pair(a, b), size, "") == cacheKey(pair(b, a), size, "") {
+		t.Error("pair order kept the key")
+	}
+}
+
+func solidJPEG(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(img.Pix); i += 4 {
+		copy(img.Pix[i:], []byte{c.R, c.G, c.B, 255})
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func writeFiles(t *testing.T, files map[string][]byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// near reports whether img at (x, y) is within a JPEG's error of c.
+func near(img image.Image, x, y int, c color.RGBA) bool {
+	r, g, b, _ := img.At(x, y).RGBA()
+	d := func(a uint32, want uint8) bool { return int(a>>8)-int(want) < 24 && int(want)-int(a>>8) < 24 }
+	return d(r, c.R) && d(g, c.G) && d(b, c.B)
+}
+
+var (
+	red   = color.RGBA{R: 220, A: 255}
+	blue  = color.RGBA{B: 220, A: 255}
+	white = color.RGBA{R: 255, G: 255, B: 255, A: 255}
+)
+
+// pairFrame is a pair-mode frame over two solid photos of the given size, and
+// the colour of the first (left or top) one on the screen the shuffle gives.
+func pairFrame(t *testing.T, w, h int, portrait bool) (Output, color.RGBA, color.RGBA) {
+	t.Helper()
+	dir := writeFiles(t, map[string][]byte{
+		"red.jpg":  solidJPEG(t, w, h, red),
+		"blue.jpg": solidJPEG(t, w, h, blue),
+	})
+	f := newFrame(t, dir, nil)
+	f.Misfit = photos.MisfitPair
+	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 1, Valid: true}, at(14, 0), portrait)
+	list, _ := listing(t, dir)
+	size := image.Pt(800, 480)
+	if portrait {
+		size = image.Pt(480, 800)
+	}
+	s := photos.Screens(list, st.Seed, st.Pos, size, photos.MisfitPair, 1)[0]
+	if s.Layout != photos.Pair {
+		t.Fatalf("layout %v, want pair", s.Layout)
+	}
+	first, second := red, blue
+	if s.Photos[0].Name == "blue.jpg" {
+		first, second = blue, red
+	}
+	return out, first, second
+}
+
+func TestRenderPairSideBySide(t *testing.T) {
+	out, left, right := pairFrame(t, 300, 400, false)
+	img := decodeJPEG(t, out.Body)
+	if b := img.Bounds(); b.Dx() != 800 || b.Dy() != 480 {
+		t.Fatalf("pair is %v", b)
+	}
+	if !near(img, 100, 240, left) || !near(img, 700, 240, right) || !near(img, 400, 240, white) {
+		t.Errorf("pair colours wrong: left %v, gutter %v, right %v", img.At(100, 240), img.At(400, 240), img.At(700, 240))
+	}
+}
+
+func TestRenderPairStackedPortrait(t *testing.T) {
+	out, top, bottom := pairFrame(t, 400, 300, true)
+	img := decodeJPEG(t, out.Body)
+	if b := img.Bounds(); b.Dx() != 480 || b.Dy() != 800 {
+		t.Fatalf("pair is %v", b)
+	}
+	if !near(img, 240, 100, top) || !near(img, 240, 700, bottom) || !near(img, 240, 400, white) {
+		t.Errorf("pair colours wrong: top %v, gutter %v, bottom %v", img.At(240, 100), img.At(240, 400), img.At(240, 700))
+	}
+}
+
+func TestRenderContainSquare(t *testing.T) {
+	dir := writeFiles(t, map[string][]byte{"sq.jpg": solidJPEG(t, 100, 100, red)})
+	out, _ := Render(context.Background(), newFrame(t, dir, nil), mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	img := decodeJPEG(t, out.Body)
+	if !near(img, 50, 240, white) || !near(img, 400, 240, red) {
+		t.Errorf("square not drawn whole on white: edge %v, middle %v", img.At(50, 240), img.At(400, 240))
+	}
+}
+
+func TestRenderAllSkipped(t *testing.T) {
+	dir := writeFiles(t, map[string][]byte{
+		"a.jpg": solidJPEG(t, 300, 400, red),
+		"b.jpg": solidJPEG(t, 300, 400, blue),
+	})
+	f := newFrame(t, dir, nil)
+	f.Misfit = photos.MisfitSkip
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	want := messageOutput(f, image.Pt(800, 480), "No photos", "All photos skipped: wrong orientation for this frame")
+	if out.ContentType != "image/bmp" || out.Content != want.Content || !bytes.Equal(out.Body, want.Body) {
+		t.Errorf("got %s %x, want the all-skipped message %x", out.ContentType, out.Content, want.Content)
+	}
+}
+
+func TestRenderPhotoPosIsStable(t *testing.T) {
+	files := map[string][]byte{}
+	for _, n := range []string{"p1", "p2", "p3", "p4", "p5"} {
+		files[n+".jpg"] = solidJPEG(t, 300, 400, red)
+	}
+	for _, n := range []string{"l1", "l2", "l3"} {
+		files[n+".jpg"] = solidJPEG(t, 400, 300, blue)
+	}
+	dir := writeFiles(t, files)
+	f := newFrame(t, dir, nil)
+	f.Misfit = photos.MisfitPair
+	_, h := listing(t, dir)
+	st := mode.State{Mode: mode.Photo, Seed: 5, Pos: 1, ListHash: mixOrientation(h, image.Pt(800, 480)), Valid: true}
+	out1, st1 := Render(context.Background(), f, st, at(14, 0), false)
+	out2, st2 := Render(context.Background(), f, st1, at(14, 5), false)
+	if out1.Content != out2.Content || st1.Pos != st2.Pos || st1.Seed != 5 || st1.Pos < 1 {
+		t.Errorf("render at %d then %d (seed %d), content %x then %x", st1.Pos, st2.Pos, st1.Seed, out1.Content, out2.Content)
+	}
+}
+
+func TestRenderPairFailedPhotoSkipsPair(t *testing.T) {
+	good := solidJPEG(t, 300, 400, red)
+	dir := writeFiles(t, map[string][]byte{
+		"a.jpg": good, "b.jpg": good[:len(good)/3], "c.jpg": solidJPEG(t, 300, 400, blue), "d.jpg": solidJPEG(t, 300, 400, red),
+	})
+	f := newFrame(t, dir, nil)
+	f.Misfit = photos.MisfitPair
+	list, h := listing(t, dir)
+	size := image.Pt(800, 480)
+	var st mode.State
+	var screens []photos.Screen
+	for seed := uint32(1); ; seed++ {
+		screens = photos.Screens(list, seed, 0, size, photos.MisfitPair, 2)
+		if len(screens) == 2 && slices.ContainsFunc(screens[0].Photos, func(p photos.Photo) bool { return p.Name == "b.jpg" }) {
+			st = mode.State{Mode: mode.Photo, Seed: seed, ListHash: h, Valid: true}
+			break
+		}
+	}
+	out, got := Render(context.Background(), f, st, at(14, 0), false)
+	if out.ContentType != "image/jpeg" || got.Pos != screens[1].Pos {
+		t.Errorf("got %s at %d, want the next screen at %d", out.ContentType, got.Pos, screens[1].Pos)
+	}
+}
+
+func TestOrientationFlipReseeds(t *testing.T) {
+	f := newFrame(t, photoDir(t, "a.jpg", "b.jpg", "c.jpg"), nil)
+	_, land := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true}, at(14, 0), false)
+	_, port := Render(context.Background(), f, land, at(14, 5), true)
+	if port.Seed == land.Seed || port.Pos != 0 {
+		t.Errorf("after turning: seed %d pos %d, was seed %d", port.Seed, port.Pos, land.Seed)
+	}
+	_, again := Render(context.Background(), f, port, at(14, 10), true)
+	if again.Seed != port.Seed || again.Pos != port.Pos {
+		t.Errorf("same orientation reseeded: %+v then %+v", port, again)
 	}
 }

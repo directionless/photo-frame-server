@@ -12,7 +12,11 @@ import (
 	"fmt"
 	"hash/fnv"
 	"image"
+	"image/color"
+	"image/draw"
+	"io"
 	"log/slog"
+	"math"
 	"strconv"
 	"time"
 
@@ -85,47 +89,84 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 	if failed {
 		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageList).Inc()
 	}
+	h = mixOrientation(h, size)
 	if h != st.ListHash {
 		st.Seed, st.Pos, st.ListHash = reseed(st.Seed, h), 0, h
 	}
-	for i, p := range photos.Pick(list, st.Seed, st.Pos) {
-		if i == maxTries || ctx.Err() != nil {
+	screens := photos.Screens(list, st.Seed, st.Pos, size, f.Misfit, min(maxTries, len(list)))
+	for i, s := range screens {
+		if ctx.Err() != nil {
 			break
 		}
-		out, res, err := f.photoOutput(ctx, p, size)
+		out, res, err := f.photoOutput(ctx, s, size)
 		metrics.PhotoCache.WithLabelValues(f.Name, string(res)).Inc()
 		if err != nil {
 			// After the budget ran out, the failure is counted once below.
 			if stage := errorStage(err); stage != "" && ctx.Err() == nil {
 				metrics.PhotoErrors.WithLabelValues(f.Name, stage).Inc()
 			}
-			slog.Warn("skipping photo", "frame", f.Name, "source", p.Source.String(), "photo", p.Name, "err", err)
+			slog.Warn("skipping screen", "frame", f.Name, "photos", screenNames(s), "pos", s.Pos, "tries", i+1, "err", err)
 			continue
 		}
-		f.startPrefetch(list, st.Seed, st.Pos+1, size)
+		st.Pos = s.Pos
+		f.startPrefetch(list, st.Seed, s.Pos+1, size, f.Misfit)
 		return out, st
 	}
 	if ctx.Err() != nil {
 		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageBudget).Inc()
 		slog.Warn("photo time budget spent", "frame", f.Name, "budget", photoBudget)
 	}
-	where := f.Photos.String()
-	msg := render.Message(size, f.Device.Palette, "No photos", where)
-	return bmpOutput(render.ToNative(msg), hashOf([]byte("no photos:"+where+fmt.Sprint(size)))), st
+	if len(screens) == 0 && len(list) > 0 {
+		return messageOutput(f, size, "No photos", "All photos skipped: wrong orientation for this frame"), st
+	}
+	return messageOutput(f, size, "No photos", f.Photos.String()), st
+}
+
+// messageOutput is a one-message screen: a title and a line under it.
+func messageOutput(f *Frame, size image.Point, title, text string) Output {
+	msg := render.Message(size, f.Device.Palette, title, text)
+	return bmpOutput(render.ToNative(msg), hashOf([]byte("no photos:"+text+fmt.Sprint(size))))
+}
+
+// mixOrientation folds a frame's orientation into the pool's hash, so turning
+// the frame restarts the shuffle: a portrait screen groups photos differently
+// from a landscape one, so positions don't carry over.
+func mixOrientation(h uint32, size image.Point) uint32 {
+	if size.X < size.Y {
+		return h ^ portraitMix
+	}
+	return h
+}
+
+// portraitMix is XORed into the list hash of a portrait frame.
+const portraitMix = 0x9e3779b9
+
+// screenNames lists the photos of s, for logs.
+func screenNames(s photos.Screen) []string {
+	var names []string
+	for _, p := range s.Photos {
+		names = append(names, p.Source.String()+"/"+p.Name)
+	}
+	return names
 }
 
 // renderVersion is part of every cache key. Bump it whenever a change alters
 // how a photo is drawn, so images drawn the old way aren't reused.
-const renderVersion = 2
+const renderVersion = 3
 
-// cacheKey names p drawn at size with the frame's render options (the
+// cacheKey names screen s drawn at size with the frame's render options (the
 // per-frame settings that change the drawn image, from renderOptions). Frames
 // with the same size and options share entries, and so does the same photo
 // reached through two sources. Each field is written with its length in front,
 // so no field's content can mimic a separator.
-func cacheKey(p photos.Photo, size image.Point, options string) string {
+func cacheKey(s photos.Screen, size image.Point, options string) string {
 	h := sha256.New()
-	for _, field := range []string{strconv.Itoa(renderVersion), p.Fingerprint, fmt.Sprintf("%dx%d", size.X, size.Y), options} {
+	fields := []string{strconv.Itoa(renderVersion), s.Layout.String()}
+	for _, p := range s.Photos {
+		fields = append(fields, p.Fingerprint)
+	}
+	fields = append(fields, fmt.Sprintf("%dx%d", size.X, size.Y), options)
+	for _, field := range fields {
 		fmt.Fprintf(h, "%d:%s", len(field), field)
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -146,7 +187,7 @@ func (f *Frame) renderOptions() string {
 type cacheResult string
 
 const (
-	cacheHitPrefetch cacheResult = metrics.CacheHitPrefetch // the frame's prefetched photo
+	cacheHitPrefetch cacheResult = metrics.CacheHitPrefetch // the frame's prefetched screen
 	cacheHitDisk     cacheResult = metrics.CacheHitDisk
 	cacheMiss        cacheResult = metrics.CacheMiss
 )
@@ -169,13 +210,13 @@ func errorStage(err error) string {
 	return ""
 }
 
-// photoOutput is p drawn at size, ready to send: from the frame's prefetch
-// slot or the disk cache, or opened, prepared and encoded, then stored in the
-// disk cache. It counts no metrics, so a request and a prefetch can each count
-// their own; the result says where the image came from, and errorStage(err)
-// at which stage it failed.
-func (f *Frame) photoOutput(ctx context.Context, p photos.Photo, size image.Point) (Output, cacheResult, error) {
-	key := cacheKey(p, size, f.renderOptions())
+// photoOutput is screen s drawn at size, ready to send: from the frame's
+// prefetch slot or the disk cache, or opened, prepared and encoded, then
+// stored in the disk cache. It counts no metrics, so a request and a prefetch
+// can each count their own; the result says where the image came from, and
+// errorStage(err) at which stage it failed.
+func (f *Frame) photoOutput(ctx context.Context, s photos.Screen, size image.Point) (Output, cacheResult, error) {
+	key := cacheKey(s, size, f.renderOptions())
 	if out, ok := f.prefetch.get(key); ok {
 		return out, cacheHitPrefetch, nil
 	}
@@ -185,7 +226,7 @@ func (f *Frame) photoOutput(ctx context.Context, p photos.Photo, size image.Poin
 		}
 	}
 	res := cacheMiss // the slot lookup always runs, so finding nothing is a miss
-	img, err := f.preparePhoto(ctx, p, size)
+	img, err := f.prepareScreen(ctx, s, size)
 	if err != nil {
 		return Output{}, res, err
 	}
@@ -197,30 +238,77 @@ func (f *Frame) photoOutput(ctx context.Context, p photos.Photo, size image.Poin
 	return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, res, nil
 }
 
-// preparePhoto opens p from its source and prepares it, closing it before
-// returning. Its errors are *stageError.
-// When the frame has the chyron on, it is drawn on the result.
-func (f *Frame) preparePhoto(ctx context.Context, p photos.Photo, size image.Point) (image.Image, error) {
+// prepareScreen draws s at size. Its errors are *stageError. When the frame
+// has the chyron on, it is drawn on each photo.
+func (f *Frame) prepareScreen(ctx context.Context, s photos.Screen, size image.Point) (image.Image, error) {
+	if s.Layout != photos.Pair {
+		prep := photos.Prepare
+		if s.Layout == photos.Contain {
+			prep = photos.PrepareContain
+		}
+		img, label, err := f.preparePhoto(ctx, s.Photos[0], size, prep)
+		if err != nil {
+			return nil, err
+		}
+		if f.Chyron {
+			chyron.Draw(img, label)
+		}
+		return img, nil
+	}
+	// Two halves side by side on a landscape screen, stacked on a portrait
+	// one, with a white gutter between.
+	gutter := int(math.Round(6 * float64(min(size.X, size.Y)) / 480))
+	half, step := image.Pt(size.X, (size.Y-gutter)/2), image.Pt(0, 0)
+	if size.X >= size.Y {
+		half = image.Pt((size.X-gutter)/2, size.Y)
+		step = image.Pt(half.X+gutter, 0)
+	} else {
+		step = image.Pt(0, half.Y+gutter)
+	}
+	canvas := image.NewRGBA(image.Rectangle{Max: size})
+	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	var labels [2]chyron.Label
+	var rects [2]image.Rectangle
+	for i, p := range s.Photos {
+		img, label, err := f.preparePhoto(ctx, p, half, photos.Prepare)
+		if err != nil {
+			return nil, err
+		}
+		at := image.Pt(step.X*i, step.Y*i)
+		rects[i] = image.Rectangle{Min: at, Max: at.Add(half)}
+		draw.Draw(canvas, rects[i], img, img.Bounds().Min, draw.Src)
+		labels[i] = label
+	}
+	if f.Chyron {
+		for i := range rects {
+			sub, _ := canvas.SubImage(rects[i]).(*image.RGBA) // an RGBA's sub-image is one
+			chyron.DrawScaled(sub, labels[i], min(size.X, size.Y))
+		}
+	}
+	return canvas, nil
+}
+
+// preparePhoto opens p from its source and prepares it at size with prep,
+// closing it before returning, and returns the label its chyron would show.
+// Its errors are *stageError.
+func (f *Frame) preparePhoto(ctx context.Context, p photos.Photo, size image.Point, prep func(io.Reader, image.Point) (*image.RGBA, photos.Meta, error)) (*image.RGBA, chyron.Label, error) {
 	ctx, cancel := context.WithTimeout(ctx, openLimit)
 	defer cancel()
 	r, err := p.Source.Open(ctx, p)
 	if err != nil {
-		return nil, &stageError{metrics.StageRead, err}
+		return nil, chyron.Label{}, &stageError{metrics.StageRead, err}
 	}
 	defer r.Close()
 	metrics.Activity(metrics.PhotoFetch)
-	img, meta, err := photos.Prepare(r, size)
+	img, meta, err := prep(r, size)
 	if err != nil {
-		return nil, &stageError{metrics.StageDecode, err}
+		return nil, chyron.Label{}, &stageError{metrics.StageDecode, err}
 	}
-	if f.Chyron {
-		taken := meta.Taken
-		if taken.IsZero() {
-			taken = p.Taken
-		}
-		chyron.Draw(img, chyron.NewLabel(taken, meta.GPS, f.Country))
+	taken := meta.Taken
+	if taken.IsZero() {
+		taken = p.Taken
 	}
-	return img, nil
+	return img, chyron.NewLabel(taken, meta.GPS, f.Country), nil
 }
 
 func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time, size image.Point, portrait bool) Output {
