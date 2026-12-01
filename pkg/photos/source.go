@@ -2,6 +2,7 @@ package photos
 
 import (
 	"context"
+	"image"
 	"io"
 	"time"
 )
@@ -17,6 +18,9 @@ type Photo struct {
 	Fingerprint string
 	// Taken is the source's own capture time, zero if it has none.
 	Taken time.Time
+	// Size is the photo's displayed width and height in pixels, after EXIF
+	// orientation. The zero value means the size is unknown.
+	Size image.Point
 }
 
 // Source is somewhere photos come from. Implementations are safe for
