@@ -28,6 +28,12 @@ jobs:
           version: v2.15.0
           install-only: true
       - run: make check
+      # Lints the Helm chart and checks what it renders. Keep the version in
+      # step with the release workflow.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      - run: make chart
       # Cross-compiles every release platform, so a release can't be the
       # first build to find a platform-specific break.
       - run: make dist

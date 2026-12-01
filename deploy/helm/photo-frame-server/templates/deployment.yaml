@@ -1,6 +1,6 @@
-{{- if not .Values.config.existingSecret }}
-{{- fail "config.existingSecret is required: a Secret holding the config file" }}
-{{- end }}
+{{- $cm := .Values.existingConfigMap }}
+{{- $configKey := ternary $cm.key "config.yaml" (not (empty $cm.name)) }}
+{{- $secret := .Values.secrets.existingSecret }}
 {{- $cache := .Values.photoCache }}
 {{- if and $cache.dir (le (int $cache.sizeMB) 0) }}
 {{- fail "photoCache.sizeMB must be positive when photoCache.dir is set" }}
@@ -20,9 +20,15 @@ spec:
     metadata:
       labels:
         {{- include "photo-frame-server.selectorLabels" . | nindent 8 }}
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations (not $cm.name) }}
       annotations:
+        {{- if not $cm.name }}
+        # Rolls the pod when the config changes.
+        checksum/config: {{ toYaml .Values.config | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
     spec:
       securityContext:
@@ -35,7 +41,11 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - -config
-            - /etc/photo-frame-server/{{ .Values.config.key }}
+            - /etc/photo-frame-server/config/{{ $configKey }}
+            {{- if $secret }}
+            - -secrets-dir
+            - /etc/photo-frame-server/secrets
+            {{- end }}
             {{- if .Values.debug }}
             - -debug
             {{- end }}
@@ -66,8 +76,15 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - name: config
-              mountPath: /etc/photo-frame-server
+              mountPath: /etc/photo-frame-server/config
               readOnly: true
+            {{- if $secret }}
+            # The whole Secret, not subPath, so kubelet keeps the files
+            # current when it changes; the server then exits to reload.
+            - name: secrets
+              mountPath: /etc/photo-frame-server/secrets
+              readOnly: true
+            {{- end }}
             {{- range .Values.photoVolumes }}
             - name: {{ .name }}
               mountPath: {{ .mountPath }}
@@ -79,11 +96,13 @@ spec:
             {{- end }}
       volumes:
         - name: config
+          configMap:
+            name: {{ $cm.name | default (printf "%s-config" (include "photo-frame-server.fullname" .)) }}
+        {{- if $secret }}
+        - name: secrets
           secret:
-            secretName: {{ .Values.config.existingSecret }}
-            items:
-              - key: {{ .Values.config.key }}
-                path: {{ .Values.config.key }}
+            secretName: {{ $secret }}
+        {{- end }}
         {{- range .Values.photoVolumes }}
         - name: {{ .name }}
           {{- toYaml .volume | nindent 10 }}

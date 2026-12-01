@@ -1,0 +1,11 @@
+{{- if not .Values.existingConfigMap.name }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "photo-frame-server.fullname" . }}-config
+  labels:
+    {{- include "photo-frame-server.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- toYaml .Values.config | nindent 4 }}
+{{- end }}

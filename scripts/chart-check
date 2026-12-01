@@ -1,0 +1,46 @@
+#!/bin/sh
+# Lints the Helm chart and checks what it renders. Run by `make chart`.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+chart=deploy/helm/photo-frame-server
+values=$chart/ci/test-values.yaml
+fail=0
+
+helm lint "$chart" -f "$values"
+
+out=$(helm template t "$chart" -f "$values")
+want() {
+	printf '%s\n' "$out" | grep -qE -- "$1" || { echo "chart-check: rendered chart lacks: $1" >&2; fail=1; }
+}
+lacks() {
+	printf '%s\n' "$out" | grep -qE -- "$1" && { echo "chart-check: rendered chart should not have: $1" >&2; fail=1; }
+	return 0
+}
+want '^kind: ConfigMap'
+want 'secret: TOK'
+want 'checksum/config: [0-9a-f]{64}'
+want 'secretName: photo-frame-secrets'
+want '- -secrets-dir'
+want 'mountPath: /etc/photo-frame-server/secrets$'
+want '- /etc/photo-frame-server/config/config.yaml'
+lacks '^ *subPath:'
+
+# The config the chart renders must load in the server.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/secrets"
+echo tok > "$tmp/secrets/TOK"
+helm template t "$chart" -f "$values" --show-only templates/configmap.yaml |
+	sed -n '/^  config.yaml: |$/,$p' | sed '1d; s/^    //' > "$tmp/config.yaml"
+go run ./cmd/photo-frame-server -config "$tmp/config.yaml" -secrets-dir "$tmp/secrets" -check-config ||
+	{ echo "chart-check: the rendered config doesn't load" >&2; fail=1; }
+
+out=$(helm template t "$chart" -f "$values" --set existingConfigMap.name=mine)
+lacks '^kind: ConfigMap'
+lacks 'checksum/config'
+want 'name: mine'
+
+out=$(helm template t "$chart" --set-json 'config={"frames":{}}')
+lacks 'secrets-dir'
+
+exit $fail

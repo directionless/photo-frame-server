@@ -4,11 +4,31 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 
-# The whole config file lives in one Secret you create yourself (it holds
-# calendar URLs and frame tokens). Key config.yaml.
-config:
-  existingSecret: ""
+# The server's config file, as YAML (see config.example.yaml). The chart
+# renders it into a ConfigMap and restarts the pod when it changes. Keep
+# secrets out of it: write {secret: NAME} in a secret field and put NAME in
+# the Secret below. The empty default fails to start ("no frames").
+#   frames:
+#     living-room:
+#       type: esp32-photoframe
+#       device: reterminal-e1002
+#       token: {secret: LIVING_ROOM_TOKEN}
+#       ...
+config: {}
+
+# Use a ConfigMap you manage instead of `config`. key is the config file's
+# key in it.
+existingConfigMap:
+  name: ""
   key: config.yaml
+
+secrets:
+  # A Secret you create (for example with External Secrets), one key per
+  # {secret: NAME} in the config. Mounted as a directory and passed as
+  # -secrets-dir. When it changes, the server exits and restarts within a few
+  # minutes to pick up the new values. Leave blank for a config with no
+  # refs.
+  existingSecret: ""
 
 # Photo folders, mounted read-only. Each mountPath must match a
 # `directory:` entry under a frame's `photos:` in the config.

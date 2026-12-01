@@ -1,0 +1,13 @@
+# Values for `make chart`: a one-frame config that refers to secrets.
+config:
+  frames:
+    den:
+      type: esp32-photoframe
+      device: reterminal-e1002
+      token: {secret: TOK}
+      timezone: America/New_York
+      photo_schedule: ["0 * *"]
+      photos:
+        - directory: /photos/family
+secrets:
+  existingSecret: photo-frame-secrets
