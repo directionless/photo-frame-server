@@ -232,3 +232,39 @@ func TestTickAndTimeoutSameWake(t *testing.T) {
 		t.Errorf("state = %+v", d.State)
 	}
 }
+
+func TestCycleAdvances(t *testing.T) {
+	w := want()
+	w.CycleAdvances = true
+	s := settled(State{Mode: Photo, Seed: 9, Pos: 7}, w, at(10, 0, 0))
+
+	// Pressing all the way round moves on to the next photo.
+	d := Step(s, Button, at(10, 0, 0), w)
+	d = Step(d.State, Button, at(10, 0, 30), w)
+	d = Step(d.State, Button, at(10, 1, 0), w)
+	if d.State.Mode != Photo || d.State.Pos != 8 {
+		t.Errorf("via buttons: %+v", d.State)
+	}
+
+	// The timeout still brings the same photo back.
+	d = Step(s, Button, at(10, 0, 0), w)
+	d = Step(d.State, Timer, d.State.TimeoutAt.Add(2*time.Second), w)
+	if d.State.Mode != Photo || d.State.Pos != 7 {
+		t.Errorf("via timeout: %+v", d.State)
+	}
+
+	// A photo tick while the calendar was up already made the next photo
+	// due; pressing through shows that one rather than skipping it too.
+	p := settled(State{Mode: Week, Seed: 9, Pos: 7, Pending: true, TimeoutAt: at(10, 5, 0)}, w, at(10, 0, 0))
+	if d = Step(p, Button, at(10, 1, 0), w); d.State.Mode != Photo || d.State.Pos != 8 || d.State.Pending {
+		t.Errorf("with pending: %+v", d.State)
+	}
+
+	// A press on a slot's week screen counts the same.
+	sw := w
+	sw.Slots = []Slot{{Days: 0x7f, From: 9 * 60, To: 11 * 60, View: Week}}
+	p = settled(State{Mode: Week, Slot: true, Seed: 9, Pos: 7}, sw, at(10, 0, 0))
+	if d = Step(p, Button, at(10, 1, 0), sw); d.State.Mode != Photo || d.State.Pos != 8 {
+		t.Errorf("on a slot: %+v", d.State)
+	}
+}

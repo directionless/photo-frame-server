@@ -273,3 +273,14 @@ func TestLoadCalendarURLs(t *testing.T) {
 		})
 	}
 }
+
+func TestCycleAdvancesByType(t *testing.T) {
+	c, err := Load(write(t, good), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// esp32-photoframe has one button, so pressing through the cycle skips.
+	if !c.Frames["den"].CycleAdvances() {
+		t.Error("esp32-photoframe: CycleAdvances = false, want true")
+	}
+}
