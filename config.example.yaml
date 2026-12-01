@@ -51,11 +51,12 @@ frames:
     chyron: true
     # Optional. What to do with a photo shaped for the frame turned the other
     # way (a portrait on a landscape frame). A photo within 25% of the frame's
-    # shape is always centre-cropped to fill the screen, and a near-square one
-    # that suits neither way is shown whole on white bars.
+    # shape is always centre-cropped to fill the screen, and one that suits
+    # neither way (a square, a wide panorama) is shown whole on white bars.
     #   crop: centre-crop it to fill the screen (default)
     #   skip: leave it off this frame
-    #   pair: show two of them together, each cropped to half the screen
+    #   pair: show two of them together, each cropped to half the screen;
+    #         one with no partner left is shown alone, centre-cropped
     # misfit: crop
     # Google Calendar "secret address in iCal format" URLs.
     calendars:

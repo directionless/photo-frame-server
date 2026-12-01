@@ -94,9 +94,11 @@ one doesn't restart anything.
   way, such as a portrait on a landscape frame: `crop` centre-crops it to
   fill the screen, `skip` leaves it off this frame, `pair` shows two of them
   together, each cropped to half the screen (side by side on a landscape
-  frame, stacked on a portrait one). A photo within 25% of the frame's shape
-  is always centre-cropped to fill the screen, and a near-square photo that
-  suits neither orientation is shown whole on white bars. Default `crop`.
+  frame, stacked on a portrait one); a photo with no partner left is shown
+  alone, centre-cropped. A photo within 25% of the frame's shape is always
+  centre-cropped to fill the screen, and a photo that suits neither
+  orientation, such as a square or a wide panorama, is shown whole on white
+  bars. Default `crop`.
 - `calendars`: Google Calendar "Secret address in iCal format" URLs (calendar
   settings → Integrate calendar).
 - `calendar_schedule`: optional. A list of windows when the frame shows the
