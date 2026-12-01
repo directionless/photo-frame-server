@@ -139,3 +139,55 @@ func TestLoadSecretErrors(t *testing.T) {
 		})
 	}
 }
+
+// swap replaces dir/key the way kubelet updates a mounted Secret: a new file
+// renamed into place, not the old one rewritten.
+func swap(t *testing.T, dir, key, value string) {
+	t.Helper()
+	tmp := filepath.Join(dir, ".tmp-"+key)
+	if err := os.WriteFile(tmp, []byte(value), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, key)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChangedSecrets(t *testing.T) {
+	dir := secretsDir(t, refFiles())
+	c, err := Load(write(t, withRefs), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ChangedSecrets(); got != nil {
+		t.Fatalf("at start: %q", got)
+	}
+	swap(t, dir, "NEW", "unrelated")
+	if got := c.ChangedSecrets(); got != nil {
+		t.Errorf("after an unreferenced key: %q", got)
+	}
+	swap(t, dir, "TOK", "abc\n\n")
+	if got := c.ChangedSecrets(); got != nil {
+		t.Errorf("after whitespace only: %q", got)
+	}
+	swap(t, dir, "TOK", "def")
+	if got := c.ChangedSecrets(); !slices.Equal(got, []string{"TOK"}) {
+		t.Errorf("after TOK changed: %q", got)
+	}
+	if err := os.Remove(filepath.Join(dir, "CAL")); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ChangedSecrets(); !slices.Equal(got, []string{"CAL", "TOK"}) {
+		t.Errorf("after CAL deleted: %q", got)
+	}
+}
+
+func TestChangedSecretsNoRefs(t *testing.T) {
+	c, err := Load(write(t, good), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ChangedSecrets(); got != nil {
+		t.Errorf("no refs: %q", got)
+	}
+}

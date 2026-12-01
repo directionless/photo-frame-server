@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -102,3 +103,17 @@ func (c *Config) resolveFrame(name string, f *Frame) error {
 // SecretRefs is each secret the config refers to, by name, with the value
 // Load read. Empty when the config has no refs.
 func (c *Config) SecretRefs() map[string]string { return maps.Clone(c.refs) }
+
+// ChangedSecrets re-reads each secret the config refers to and returns the
+// sorted names of those whose value differs from Load's, or that can't be
+// read any more. Nil when none changed or there are no refs.
+func (c *Config) ChangedSecrets() []string {
+	var changed []string
+	for k, old := range c.refs {
+		if v, err := ReadSecret(c.secretsDir, k); err != nil || v != old {
+			changed = append(changed, k)
+		}
+	}
+	sort.Strings(changed)
+	return changed
+}

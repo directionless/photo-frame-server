@@ -51,6 +51,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "%s\n\nUsage: photo-frame-server -config FILE [flags]\n\n", buildinfo.String("photo-frame-server"))
 		fs.PrintDefaults()
+		fmt.Fprintf(stderr, "\nExits with status %d when a secret the config refers to changes, so its\nsupervisor restarts it with the new value.\n", exitSecretsChanged)
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -99,12 +100,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
+	changed := watchSecrets(ctx, cfg, time.Minute)
 	slog.Info("listening", "addr", cfg.Listen, "version", version.Version, "frames", len(cfg.Frames), "emulator", cfg.Emulator, "debug", *debug)
+	code := 0
 	select {
 	case err := <-errc:
 		slog.Error("server stopped", "err", err)
 		return 1
 	case <-ctx.Done():
+	case keys := <-changed:
+		// The supervisor (Kubernetes) restarts the server, which then reads
+		// the new values.
+		slog.Warn("secrets changed; exiting to reload", "keys", keys)
+		code = exitSecretsChanged
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -112,7 +120,37 @@ func run(args []string, stdout, stderr io.Writer) int {
 		slog.Error("shutdown", "err", err)
 		return 1
 	}
-	return 0
+	return code
+}
+
+// exitSecretsChanged is the exit status when a referenced secret changes, so
+// a restart for new secrets can be told apart from a crash.
+const exitSecretsChanged = 3
+
+// watchSecrets checks the config's referenced secrets every interval and
+// sends the changed names once, the first time any change. With no refs the
+// channel never fires.
+func watchSecrets(ctx context.Context, cfg *config.Config, every time.Duration) <-chan []string {
+	out := make(chan []string, 1)
+	if len(cfg.SecretRefs()) == 0 {
+		return out
+	}
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if keys := cfg.ChangedSecrets(); keys != nil {
+					out <- keys
+					return
+				}
+			}
+		}
+	}()
+	return out
 }
 
 // overrideCache applies the -photo-cache-dir and -photo-cache-max-mb flags

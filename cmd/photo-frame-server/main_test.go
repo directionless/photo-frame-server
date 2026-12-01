@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -11,8 +12,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/config"
 )
@@ -365,5 +368,49 @@ func TestFrameChyronAndCountry(t *testing.T) {
 	}
 	if off := frames["off"]; off.Chyron || off.Country != "" {
 		t.Errorf("off: Chyron=%v Country=%q, want false, empty", off.Chyron, off.Country)
+	}
+}
+
+func TestWatchSecrets(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "TOK"), []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := writeConfig(t, false, "America/New_York")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refP := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(refP, bytes.Replace(b, []byte("token: tok"), []byte("token: {secret: TOK}"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(refP, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changed := watchSecrets(ctx, cfg, 10*time.Millisecond)
+	if err := os.WriteFile(filepath.Join(dir, "TOK"), []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case keys := <-changed:
+		if !slices.Equal(keys, []string{"TOK"}) {
+			t.Errorf("keys = %q", keys)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no change reported")
+	}
+
+	plain, err := config.Load(p, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case keys := <-watchSecrets(ctx, plain, 10*time.Millisecond):
+		t.Errorf("no refs, but reported %q", keys)
+	case <-time.After(50 * time.Millisecond):
 	}
 }
