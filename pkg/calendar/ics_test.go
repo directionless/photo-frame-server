@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -344,4 +345,20 @@ func TestConcurrentExpandMultiValue(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestWebPageErrorSaysSo(t *testing.T) {
+	for _, code := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusNotFound} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(code)
+			w.Write([]byte("<!DOCTYPE html><html></html>"))
+		}))
+		s := NewSource([]string{srv.URL}, ny, srv.Client())
+		_, err := s.fetch(context.Background(), srv.URL)
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "web page") {
+			t.Errorf("HTTP %d HTML: err %v, want it to say it got a web page", code, err)
+		}
+	}
 }

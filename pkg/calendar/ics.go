@@ -151,8 +151,16 @@ func (s *Source) fetch(ctx context.Context, url string) ([]*ical.Event, error) {
 		return nil, redact(err, url)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	// A web page instead of a feed usually means the URL is a calendar's page
+	// for people, or a calendar that isn't shared: say so.
+	page := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html")
+	switch {
+	case resp.StatusCode != http.StatusOK && page:
+		return nil, fmt.Errorf("HTTP %d, %s", resp.StatusCode, errWebPage)
+	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	case page:
+		return nil, errWebPage
 	}
 	cal, err := ical.NewDecoder(io.LimitReader(resp.Body, maxFeedBytes)).Decode()
 	if err != nil {
@@ -165,6 +173,8 @@ func (s *Source) fetch(ctx context.Context, url string) ([]*ical.Event, error) {
 	}
 	return evs, nil
 }
+
+var errWebPage = errors.New("got a web page, not an iCal feed: check the URL is the calendar's iCal address")
 
 // redact removes the secret feed URL from an error message.
 func redact(err error, url string) error {

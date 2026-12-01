@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -258,7 +259,28 @@ func (f *Frame) validate(name string) error {
 			return fmt.Errorf("photos[%d]: %w", i, err)
 		}
 	}
+	for i, c := range f.Calendars {
+		if err := validateCalendarURL(c.Value); err != nil {
+			return fmt.Errorf("calendars[%d]: %w", i, err)
+		}
+	}
 	return f.validateSlots()
+}
+
+// validateCalendarURL checks that a calendars entry is an http(s) URL and,
+// for Google Calendar, the iCal address rather than a web page for people
+// (an embed or calendar-view link), which the server can't read. Never put
+// the URL in an error: it is a secret.
+func validateCalendarURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("must be an http or https URL to an iCal (.ics) feed")
+	}
+	if u.Hostname() == "calendar.google.com" && !strings.HasPrefix(u.Path, "/calendar/ical/") {
+		return errors.New("is a Google Calendar web page, not its iCal feed; " +
+			"use the calendar's Settings > Integrate calendar > Secret address in iCal format")
+	}
+	return nil
 }
 
 func (f *Frame) validateSlots() error {

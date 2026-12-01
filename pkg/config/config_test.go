@@ -206,3 +206,40 @@ func TestLoadNoCalendarSchedule(t *testing.T) {
 		t.Errorf("Slots = %+v, want none", got)
 	}
 }
+
+func TestLoadCalendarURLs(t *testing.T) {
+	cases := []struct {
+		name, url, wantInErr string // wantInErr empty: Load succeeds
+	}{
+		{"google secret ical", "https://calendar.google.com/calendar/ical/x%40group.calendar.google.com/private-replace-me/basic.ics", ""},
+		{"google public ical", "https://calendar.google.com/calendar/ical/x%40group.calendar.google.com/public/basic.ics", ""},
+		{"other host", "https://p01-caldav.icloud.com/published/2/SeKrEt", ""},
+		{"webcal", "webcal://p01-caldav.icloud.com/published/2/SeKrEt", "calendars[0]"},
+		{"google embed", "https://calendar.google.com/calendar/embed?src=x%40group.calendar.google.com&SeKrEt", "iCal"},
+		{"google embed names index", "https://calendar.google.com/calendar/embed?src=SeKrEt", "calendars[0]"},
+		{"google html view", "https://calendar.google.com/calendar/u/0/r?cid=SeKrEt", "iCal"},
+		{"not a url", "SeKrEt", "calendars[0]"},
+		{"no host", "https:///SeKrEt", "calendars[0]"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			body := good + "    calendars:\n      - \"" + c.url + "\"\n"
+			_, err := Load(write(t, body), "")
+			if c.wantInErr == "" {
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Load ok, want error")
+			}
+			if !strings.Contains(err.Error(), c.wantInErr) {
+				t.Errorf("error %q does not mention %q", err, c.wantInErr)
+			}
+			if strings.Contains(err.Error(), "SeKrEt") {
+				t.Errorf("error leaks the calendar URL: %q", err)
+			}
+		})
+	}
+}
