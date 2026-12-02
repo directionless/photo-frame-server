@@ -29,7 +29,7 @@
     <button id="wake">Next scheduled wake</button>
     <button id="skip">+5 min</button>
   </p>
-  <p><label><input type="checkbox" id="portrait"> Portrait</label> <span id="busy">updating…</span></p>
+  <p><label><input type="checkbox" id="portrait"> Portrait</label> <label><input type="checkbox" id="lowbattery"> Low battery</label> <span id="busy">updating…</span></p>
   <dl>
     <dt>Clock</dt><dd id="clock"></dd>
     <dt>Screen</dt><dd id="mode"></dd>
@@ -64,6 +64,7 @@
   async function wake(reason) {
     const q = new URLSearchParams({ reason, now, orientation: $("portrait").checked ? "portrait" : "landscape" });
     if (etag) q.set("etag", etag);
+    if ($("lowbattery").checked) q.set("battery", "low");
     $("busy").style.visibility = "visible";
     try {
       const r = await fetch(base + "?" + q, { cache: "no-store" });
@@ -91,6 +92,7 @@
   $("wake").onclick = () => { if (nextWake) now = nextWake + 3; wake("timer"); };
   $("skip").onclick = () => { now += 300; show(); };
   $("portrait").onchange = () => wake("timer");
+  $("lowbattery").onchange = () => wake("timer");
   layout("image/jpeg");
   wake("timer");
 })();

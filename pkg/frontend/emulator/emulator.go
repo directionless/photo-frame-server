@@ -67,9 +67,13 @@ func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 			http.Error(w, "now must be Unix seconds", http.StatusBadRequest)
 			return
 		}
+		hdr := http.Header{}
+		if q.Get("battery") == "low" {
+			hdr.Set("X-Battery-Percentage", "5")
+		}
 		resp := s.Serve(r.Context(), f, esp32.Request{
 			Wake:        &wake,
-			Header:      http.Header{},
+			Header:      hdr,
 			Now:         time.Unix(sec, 0).In(f.Loc),
 			IfNoneMatch: q.Get("etag"),
 			Portrait:    q.Get("orientation") == "portrait",

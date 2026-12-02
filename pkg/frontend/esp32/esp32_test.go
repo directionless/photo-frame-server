@@ -356,3 +356,49 @@ func TestSlotViaServe(t *testing.T) {
 		t.Errorf("Pos after slot = %d, want %d", got, pos0+1)
 	}
 }
+
+func TestLowBattery(t *testing.T) {
+	for v, want := range map[string]bool{
+		"": false, "9": true, " 9 ": true, "0": true, "10": false,
+		"100": false, "9.5": false, "-1": false, "abc": false,
+	} {
+		h := http.Header{}
+		if v != "" {
+			h.Set("X-Battery-Percentage", v)
+		}
+		if got := LowBattery(h); got != want {
+			t.Errorf("LowBattery(%q) = %v, want %v", v, got, want)
+		}
+	}
+	if LowBattery(http.Header{}) {
+		t.Error("missing header is low")
+	}
+}
+
+func battery(trig, pct string) http.Header {
+	h := trigger(trig)
+	h.Set("X-Battery-Percentage", pct)
+	return h
+}
+
+// The calendar's content hash leaves the clock out so an unchanged calendar
+// can be a 304; the battery flag must still get through.
+func TestBatteryBarDefeats304(t *testing.T) {
+	f, _ := testFrame(t)
+	s := &Server{}
+	ctx := context.Background()
+	p := s.Serve(ctx, f, Request{Header: battery("schedule", "80"), Now: at(14, 0, 2)})
+	cal := s.Serve(ctx, f, Request{Header: battery("rotate_button", "80"), Now: at(14, 58, 10), IfNoneMatch: p.ETag})
+	fine := s.Serve(ctx, f, Request{Header: battery("schedule", "80"), Now: at(14, 59, 0), IfNoneMatch: cal.ETag})
+	if fine.Status != http.StatusNotModified {
+		t.Fatalf("unchanged calendar, battery fine: status %d, want 304", fine.Status)
+	}
+	low := s.Serve(ctx, f, Request{Header: battery("schedule", "5"), Now: at(14, 59, 0), IfNoneMatch: cal.ETag})
+	if low.Status != http.StatusOK || low.ETag == cal.ETag {
+		t.Fatalf("battery low: status %d, etag changed %v", low.Status, low.ETag != cal.ETag)
+	}
+	back := s.Serve(ctx, f, Request{Header: battery("schedule", "50"), Now: at(14, 59, 0), IfNoneMatch: low.ETag})
+	if back.Status != http.StatusOK || back.Output.Content != cal.Output.Content {
+		t.Errorf("charged: status %d, content back to the first %v", back.Status, back.Output.Content == cal.Output.Content)
+	}
+}

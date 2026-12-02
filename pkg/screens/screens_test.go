@@ -237,20 +237,20 @@ func TestRenderPortraitCalendarIsNative(t *testing.T) {
 func TestCalendarContent(t *testing.T) {
 	evs := []calendar.Event{{Title: "Tea", Start: at(15, 30), End: at(16, 0)}}
 	st := mode.State{Mode: mode.Today, Valid: true}
-	a := calendarContent(st, false, at(14, 58), evs, "")
-	if b := calendarContent(st, false, at(15, 0), evs, ""); a != b {
+	a := calendarContent(st, false, at(14, 58), evs, "", false)
+	if b := calendarContent(st, false, at(15, 0), evs, "", false); a != b {
 		t.Error("content changed with only the clock moving")
 	}
-	if b := calendarContent(st, false, at(16, 1), evs, ""); a == b {
+	if b := calendarContent(st, false, at(16, 1), evs, "", false); a == b {
 		t.Error("content unchanged after an event ended")
 	}
-	if b := calendarContent(st, false, at(14, 58), nil, ""); a == b {
+	if b := calendarContent(st, false, at(14, 58), nil, "", false); a == b {
 		t.Error("content unchanged with different events")
 	}
-	if b := calendarContent(st, false, at(14, 58), evs, "Calendar unavailable"); a == b {
+	if b := calendarContent(st, false, at(14, 58), evs, "Calendar unavailable", false); a == b {
 		t.Error("content unchanged with a note")
 	}
-	if early, soon := calendarContent(st, false, at(13, 29), evs, ""), calendarContent(st, false, at(13, 30), evs, ""); early == soon {
+	if early, soon := calendarContent(st, false, at(13, 29), evs, "", false), calendarContent(st, false, at(13, 30), evs, "", false); early == soon {
 		t.Error("content unchanged when an event came within the highlight window")
 	}
 }
@@ -682,7 +682,7 @@ func TestRenderAllSkipped(t *testing.T) {
 	f := newFrame(t, dir, nil)
 	f.Misfit = photos.MisfitSkip
 	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false, false)
-	want := messageOutput(f, image.Pt(800, 480), "No photos", "All photos skipped: wrong orientation for this frame")
+	want := messageOutput(f, image.Pt(800, 480), "No photos", "All photos skipped: wrong orientation for this frame", false)
 	if out.ContentType != "image/bmp" || out.Content != want.Content || !bytes.Equal(out.Body, want.Body) {
 		t.Errorf("got %s %x, want the all-skipped message %x", out.ContentType, out.Content, want.Content)
 	}
