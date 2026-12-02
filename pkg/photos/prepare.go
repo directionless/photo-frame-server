@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"runtime"
 
 	"golang.org/x/image/draw"
 )
@@ -92,6 +93,13 @@ func decodeWith(r io.Reader, render func(img image.Image, orientation int) *imag
 
 	renderSlot <- struct{}{}
 	defer func() { <-renderSlot }()
+	// Collect the last photo's full-size decode before allocating this one.
+	// Right after a decode, Go counts that image as live, so the next GC isn't
+	// due until the heap doubles; without this, back-to-back photos (a wake's
+	// render and then its prefetch) each take fresh memory from the OS, and
+	// the peak is two photos rather than one. A GC on a heap this small costs
+	// a few milliseconds.
+	runtime.GC()
 	img, _, err := image.Decode(br)
 	if err != nil {
 		return nil, Meta{}, fmt.Errorf("decode: %w", err)
