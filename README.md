@@ -8,7 +8,8 @@ switches to a calendar when you press the frame's button:
 - **Button**: photo → today's schedule → the week → the next photo. With
   only one button, pressing all the way round is how you skip a photo.
 - **Scheduled calendar**: frames can also show the calendar by themselves at
-  set times, without a press (`calendar_schedule`, below).
+  set times, without a press (`calendar_schedule`, below). While it's up, the
+  button switches between today and the week.
 - **After 5 minutes** without a press, the frame returns to the photo it was
   showing.
 
@@ -17,6 +18,72 @@ ETag it sends back, and the server pushes the frame's timezone and wake
 schedule to it, so the next fetch happens when the server expects.
 
 Design: [docs/superpowers/specs/2026-11-29-frame-server-design.md](docs/superpowers/specs/2026-11-29-frame-server-design.md).
+
+## Screens and the button
+
+A frame is in one of two modes. In **photo mode** the button steps through
+the calendar and on to the next photo, and the frame drifts back to its photo
+5 minutes after the last press. **Calendar mode** is a scheduled window
+(`calendar_schedule`): the button only switches between today and the week,
+and the calendar stays up until the window ends.
+
+Solid orange arrows are button presses; dashed teal arrows are time.
+
+```mermaid
+flowchart TB
+  subgraph PR["Photo Mode"]
+    direction TD
+    PP["<b>Photo</b>"]
+    PT["<b>Today</b>"]
+    PW["<b>Week</b>"]
+    PNP[New Photo]
+  end
+
+  subgraph SL["Calendar Mode · a scheduled window"]
+    direction TD
+    CT["<b>Today</b>"]
+    CW["<b>Week</b>"]
+  end
+
+  PP ---> |press| PT
+  PT ---> |press| PW
+  PW ---> |press| PNP
+  CT ---> |press| CW
+  CW ---> |press| CT
+  PNP --> PP
+
+  CT -.-> |"15 min redraw"| CT
+  PP -.-> |"photo schedule"| PNP
+  PT -.-> |"5 min timeout*"| PP
+  PW -.-> |"5 min timeout*"| PP
+  PR -.-> |"window starts · today view"| CT
+  PR -.-> |"window starts · week view"| CW
+  SL -.-> |"window ends*"| PP
+
+  linkStyle 0,1,2,3,4 stroke:#D85A30,stroke-width:2.5px
+  linkStyle 5 stroke:#888780,stroke-width:1px
+  linkStyle 6,7,8,9,10,11,12 stroke:#1D9E75,stroke-width:1.5px
+  classDef gray fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
+  classDef purple fill:#EEEDFE,stroke:#534AB7,color:#26215C
+  classDef teal fill:#E1F5EE,stroke:#0F6E56,color:#04342C
+  class PP,PNP gray
+  class PT,PW purple
+  class CT,CW teal
+```
+
+\* If a photo time passes while any calendar is up, the frame shows the new
+photo when it returns, rather than the one from before. Pressing on to the
+next photo counts as that change, so a photo is never skipped twice.
+
+A few details the diagram leaves out:
+
+- A switch between today and the week in calendar mode lasts until the frame
+  next wakes on its own (a photo time, say); it then shows the window's own
+  view again.
+- When one window ends as the next begins, the frame goes straight to the
+  next window's view.
+- With esp32-photoframe's single button, pressing all the way round in photo
+  mode is the only way to skip a photo.
 
 ## Supported frames
 
@@ -108,8 +175,8 @@ one doesn't restart anything.
   frame's timezone; `to` is exclusive and must be later than `from`) and
   `view` (`today` or `week`). Windows on the same day can't overlap, though
   one may start when another ends. Pressing the button during a window
-  dismisses it until it ends: the frame cycles as usual (today → week →
-  photo) and won't return to the scheduled view.
+  switches between today and the week; the calendar stays up until the
+  window ends (see [Screens and the button](#screens-and-the-button)).
   During a `today` window the server refreshes the calendar every 15 minutes.
 
 Check a config without starting the server:
