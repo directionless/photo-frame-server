@@ -63,43 +63,41 @@ func TestSlotRefreshThenEnd(t *testing.T) {
 	pushes(t, d, "0 4 *", "30 6 2")
 }
 
-func TestSlotPressDismisses(t *testing.T) {
+func TestSlotPressFlips(t *testing.T) {
 	w := slotWant()
-	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(6, 45, 0))
-	pressed := Step(s, Button, mon(7, 0, 10), w)
-	if pressed.State.Mode != Week || pressed.State.Slot {
-		t.Fatalf("after 1st press: %+v", pressed.State)
+	s := settled(State{Mode: Today, Slot: true, Pending: true, TicksThrough: mon(6, 30, 0)}, w, mon(6, 45, 0))
+	d := Step(s, Button, mon(7, 0, 10), w)
+	if d.State.Mode != Week || !d.State.Slot || !d.State.TimeoutAt.IsZero() || !d.State.Pending {
+		t.Fatalf("after 1st press: %+v", d.State)
 	}
-	if !pressed.State.TimeoutAt.Equal(mon(7, 6, 0)) {
-		t.Errorf("timeout = %v, want 07:06", pressed.State.TimeoutAt)
-	}
-	if !pressed.State.DismissedUntil.Equal(mon(8, 30, 0)) {
-		t.Errorf("dismissed until = %v, want 08:30", pressed.State.DismissedUntil)
-	}
-	pushes(t, pressed, "0 4 *", "6 7 1")
-
-	d := Step(pressed.State, Button, mon(7, 1, 0), w)
-	if d.State.Mode != Photo || d.State.Slot {
+	pushes(t, d, "0 4 *", "30 8 1") // week: no redraw, wake at the slot's end
+	d = Step(d.State, Button, mon(7, 1, 0), w)
+	if d.State.Mode != Today || !d.State.Slot || !d.State.TimeoutAt.IsZero() || !d.State.Pending {
 		t.Fatalf("after 2nd press: %+v", d.State)
 	}
-	pushes(t, d, "0 4 *", "30 6 2")
-
-	d = Step(pressed.State, Timer, mon(7, 6, 0), w)
-	if d.State.Mode != Photo {
-		t.Fatalf("after timeout: %+v", d.State)
-	}
-	d = Step(d.State, Timer, mon(7, 30, 0), w)
-	if d.State.Mode != Photo || d.State.Slot {
-		t.Errorf("later in the dismissed slot: %+v", d.State)
+	pushes(t, d, "0 4 *", "15 7 1") // today: next quarter-hour redraw
+	d = Step(d.State, Timer, mon(8, 30, 0), w)
+	if d.State.Mode != Photo || d.State.Slot || d.State.Pending || d.State.Pos != 1 {
+		t.Errorf("at slot end: %+v", d.State)
 	}
 }
 
-func TestWeekSlotOnePress(t *testing.T) {
+func TestSlotFlipRevertsOnTimer(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(6, 45, 0))
+	d := Step(s, Button, mon(7, 0, 0), w)
+	d = Step(d.State, Timer, mon(7, 30, 0), w)
+	if d.State.Mode != Today || !d.State.Slot {
+		t.Errorf("timer after flip: %+v", d.State)
+	}
+}
+
+func TestWeekSlotPressFlips(t *testing.T) {
 	w := slotWant()
 	w.Slots[0].View = Week
 	s := settled(State{Mode: Week, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(6, 30, 0))
 	d := Step(s, Button, mon(7, 0, 0), w)
-	if d.State.Mode != Photo || d.State.Slot {
+	if d.State.Mode != Today || !d.State.Slot || !d.State.TimeoutAt.IsZero() {
 		t.Errorf("state = %+v", d.State)
 	}
 }
@@ -110,9 +108,6 @@ func TestPressBeforeSlot(t *testing.T) {
 	d := Step(s, Button, mon(6, 28, 10), w)
 	if d.State.Mode != Today || d.State.Slot || !d.State.TimeoutAt.Equal(mon(6, 34, 0)) {
 		t.Fatalf("after press: %+v", d.State)
-	}
-	if !d.State.DismissedUntil.IsZero() {
-		t.Errorf("dismissed until = %v, want zero", d.State.DismissedUntil)
 	}
 	// 06:30 was already the next wake before the press, so nothing new is pushed.
 	if d.Push != nil {
@@ -148,13 +143,16 @@ func TestBackToBackSlots(t *testing.T) {
 	w.Slots = append(w.Slots, Slot{Days: weekdays, From: 8*60 + 30, To: 9 * 60, View: Week})
 	inSlot := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(7, 45, 0))
 
-	d := Step(inSlot, Button, mon(8, 0, 0), w)
-	if !d.State.DismissedUntil.Equal(mon(8, 30, 0)) {
-		t.Fatalf("dismissed until = %v, want 08:30", d.State.DismissedUntil)
+	flipped := Step(inSlot, Button, mon(8, 0, 0), w)
+	if flipped.State.Mode != Week || !flipped.State.Slot {
+		t.Fatalf("flipped: %+v", flipped.State)
 	}
-	d = Step(d.State, Timer, mon(8, 30, 0), w)
-	if d.State.Mode != Week || !d.State.Slot {
-		t.Errorf("dismissed, then next slot: %+v", d.State)
+	w2 := w
+	w2.Slots = slices.Clone(w.Slots)
+	w2.Slots[1].View = Today
+	d := Step(flipped.State, Timer, mon(8, 30, 0), w2)
+	if d.State.Mode != Today || !d.State.Slot {
+		t.Errorf("flipped, then next slot: %+v", d.State)
 	}
 
 	d = Step(inSlot, Timer, mon(8, 30, 0), w)
@@ -183,7 +181,7 @@ func TestNextStartAcrossWeekend(t *testing.T) {
 func TestSlotDST(t *testing.T) {
 	w := slotWant()
 	w.Slots = []Slot{{Days: 1 << time.Sunday, From: 6*60 + 30, To: 7 * 60, View: Today}}
-	got := nextSlotStart(w, time.Date(2026, 3, 7, 23, 0, 0, 0, ny), time.Time{})
+	got := nextSlotStart(w, time.Date(2026, 3, 7, 23, 0, 0, 0, ny))
 	if wantT := time.Date(2026, 3, 8, 6, 30, 0, 0, ny); !got.Equal(wantT) {
 		t.Errorf("next start = %v, want %v", got, wantT)
 	}
@@ -254,20 +252,11 @@ func TestActiveSlotBounds(t *testing.T) {
 	}
 }
 
-func TestNextSlotStartSkipsDismissed(t *testing.T) {
-	w := slotWant()
-	// Before today's start, but today's slot is dismissed through its end.
-	got := nextSlotStart(w, mon(6, 0, 0), mon(8, 30, 0))
-	if wantT := time.Date(2026, 12, 1, 6, 30, 0, 0, ny); !got.Equal(wantT) {
-		t.Errorf("next start = %v, want %v", got, wantT)
-	}
-}
-
 func TestPressToPhotoJustBeforeSlot(t *testing.T) {
 	w := slotWant()
 	s := settled(State{Mode: Week, TimeoutAt: mon(6, 34, 0), TicksThrough: mon(4, 0, 0)}, w, mon(6, 28, 30))
 	d := Step(s, Button, mon(6, 29, 50), w)
-	if d.State.Mode != Photo || d.State.Slot || !d.State.DismissedUntil.IsZero() {
+	if d.State.Mode != Photo || d.State.Slot {
 		t.Fatalf("after press: %+v", d.State)
 	}
 	if got := Desired(d.State, w, mon(6, 29, 50)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 6 1"}) {
@@ -279,7 +268,7 @@ func TestPressToPhotoJustBeforeSlot(t *testing.T) {
 	}
 }
 
-func TestPressAfterEarlySlotStartDismisses(t *testing.T) {
+func TestPressAfterEarlySlotStartFlips(t *testing.T) {
 	w := slotWant()
 	s := settled(State{Mode: Photo, TicksThrough: mon(4, 0, 0)}, w, mon(4, 0, 0))
 	shown := Step(s, Timer, mon(6, 29, 56), w)
@@ -287,19 +276,16 @@ func TestPressAfterEarlySlotStartDismisses(t *testing.T) {
 		t.Fatalf("early start: %+v", shown.State)
 	}
 	d := Step(shown.State, Button, mon(6, 29, 58), w)
-	if d.State.Mode != Week || d.State.Slot {
+	if d.State.Mode != Week || !d.State.Slot || !d.State.TimeoutAt.IsZero() {
 		t.Fatalf("after press: %+v", d.State)
 	}
-	if !d.State.DismissedUntil.Equal(mon(8, 30, 0)) {
-		t.Errorf("dismissed until = %v, want 08:30", d.State.DismissedUntil)
-	}
 	got := Desired(d.State, w, mon(6, 29, 58)).RotateCron
-	if len(got) == 0 || got[len(got)-1] != "35 6 1" {
-		t.Errorf("desired rotate_cron = %q, want last \"35 6 1\"", got)
+	if len(got) == 0 || got[len(got)-1] != "30 8 1" {
+		t.Errorf("desired rotate_cron = %q, want last \"30 8 1\"", got)
 	}
 }
 
-func TestPressAfterEarlyBackToBackStartDismissesSecond(t *testing.T) {
+func TestPressAfterEarlyBackToBackStartFlipsSecond(t *testing.T) {
 	w := slotWant()
 	w.Slots = append(w.Slots, Slot{Days: weekdays, From: 8*60 + 30, To: 9 * 60, View: Week})
 	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(8, 15, 0))
@@ -308,7 +294,25 @@ func TestPressAfterEarlyBackToBackStartDismissesSecond(t *testing.T) {
 		t.Fatalf("early start: %+v", shown.State)
 	}
 	d := Step(shown.State, Button, mon(8, 29, 58), w)
-	if !d.State.DismissedUntil.Equal(mon(9, 0, 0)) {
-		t.Errorf("dismissed until = %v, want 09:00", d.State.DismissedUntil)
+	if d.State.Mode != Today || !d.State.Slot {
+		t.Errorf("after press: %+v", d.State)
+	}
+}
+
+func TestPressAfterSlotEnded(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(8, 15, 0))
+	d := Step(s, Button, mon(8, 30, 40), w)
+	if d.State.Mode != Week || d.State.Slot || !d.State.TimeoutAt.Equal(mon(8, 36, 0)) {
+		t.Errorf("press after slot end: %+v", d.State)
+	}
+}
+
+func TestPressInLastSecondsOfSlotFlips(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(8, 15, 0))
+	d := Step(s, Button, mon(8, 29, 45), w)
+	if d.State.Mode != Week || !d.State.Slot || !d.State.TimeoutAt.IsZero() {
+		t.Errorf("press 15 s before slot end: %+v", d.State)
 	}
 }

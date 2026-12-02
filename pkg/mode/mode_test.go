@@ -260,11 +260,4 @@ func TestCycleAdvances(t *testing.T) {
 		t.Errorf("with pending: %+v", d.State)
 	}
 
-	// A press on a slot's week screen counts the same.
-	sw := w
-	sw.Slots = []Slot{{Days: 0x7f, From: 9 * 60, To: 11 * 60, View: Week}}
-	p = settled(State{Mode: Week, Slot: true, Seed: 9, Pos: 7}, sw, at(10, 0, 0))
-	if d = Step(p, Button, at(10, 1, 0), sw); d.State.Mode != Photo || d.State.Pos != 8 {
-		t.Errorf("on a slot: %+v", d.State)
-	}
 }

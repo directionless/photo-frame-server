@@ -15,7 +15,7 @@ import (
 // decoding has to be robust to garbage either way.
 const (
 	etagPrefix  = "v1."
-	payloadSize = 33 // mode+flags 1 | timeout 4 | config 4 | seed 4 | pos 4 | list 4 | content 4 | dismissed 4 | ticks 4
+	payloadSize = 33 // mode+flags 1 | timeout 4 | config 4 | seed 4 | pos 4 | list 4 | content 4 | reserved 4 | ticks 4
 
 	flagPending = 0x40 // in byte 0, alongside the mode
 	flagSlot    = 0x80
@@ -39,7 +39,7 @@ func EncodeETag(s State) string {
 	binary.BigEndian.PutUint32(p[13:], s.Pos)
 	binary.BigEndian.PutUint32(p[17:], s.ListHash)
 	copy(p[21:], s.Content[:])
-	binary.BigEndian.PutUint32(p[25:], unixMinutes(s.DismissedUntil))
+	// p[25:29] is reserved (was a dismissed-until time) and left zero.
 	binary.BigEndian.PutUint32(p[29:], unixMinutes(s.TicksThrough))
 	var crc [4]byte
 	binary.BigEndian.PutUint32(crc[:], crc32.ChecksumIEEE(p))
@@ -97,11 +97,10 @@ func DecodeETag(etag string) State {
 		ListHash:   binary.BigEndian.Uint32(p[17:]),
 		Valid:      true,
 
-		Slot:           p[0]&flagSlot != 0,
-		Pending:        p[0]&flagPending != 0,
-		TimeoutAt:      fromUnixMinutes(binary.BigEndian.Uint32(p[1:])),
-		DismissedUntil: fromUnixMinutes(binary.BigEndian.Uint32(p[25:])),
-		TicksThrough:   fromUnixMinutes(binary.BigEndian.Uint32(p[29:])),
+		Slot:         p[0]&flagSlot != 0,
+		Pending:      p[0]&flagPending != 0,
+		TimeoutAt:    fromUnixMinutes(binary.BigEndian.Uint32(p[1:])),
+		TicksThrough: fromUnixMinutes(binary.BigEndian.Uint32(p[29:])),
 	}
 	copy(s.Content[:], p[21:])
 	return s
@@ -112,9 +111,6 @@ func (s State) LogValue() slog.Value {
 	attrs := []slog.Attr{slog.Bool("valid", s.Valid), slog.String("mode", s.Mode.String())}
 	if !s.TimeoutAt.IsZero() {
 		attrs = append(attrs, slog.Time("timeout_at", s.TimeoutAt))
-	}
-	if !s.DismissedUntil.IsZero() {
-		attrs = append(attrs, slog.Time("dismissed_until", s.DismissedUntil))
 	}
 	if !s.TicksThrough.IsZero() {
 		attrs = append(attrs, slog.Time("ticks_through", s.TicksThrough))

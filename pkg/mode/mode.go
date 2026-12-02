@@ -1,7 +1,8 @@
 // Package mode is the frame's screen cycle: photo → today → week → photo on
 // each button press (optionally the next photo; see Want.CycleAdvances),
 // back to the same photo 5 minutes after the last press, and a
-// calendar view during each scheduled slot. It is pure logic; the state
+// calendar view during each scheduled slot, where a press flips between
+// today and week. It is pure logic; the state
 // travels in the frame's ETag (see etag.go).
 package mode
 
@@ -70,10 +71,9 @@ type State struct {
 	Content    [4]byte   // hash of what's on screen; set by caller, used for 304
 	Valid      bool      // false = no prior state
 
-	Slot           bool      // the calendar is up because a slot started it, not a button press
-	Pending        bool      // a photo tick happened while a calendar was up; advance when it ends
-	DismissedUntil time.Time // a button press ended a slot; it stays dismissed until then; minute-aligned, zero = none
-	TicksThrough   time.Time // photo ticks up to this minute are already accounted for; minute-aligned, zero = none
+	Slot         bool      // the calendar is up because a slot started it, not a button press
+	Pending      bool      // a photo tick happened while a calendar was up; advance when it ends
+	TicksThrough time.Time // photo ticks up to this minute are already accounted for; minute-aligned, zero = none
 }
 
 // Want is what the server wants the frame configured with, from config.
@@ -126,15 +126,16 @@ type Decision struct {
 // schedules the next wake.
 //
 // A slot is active when now's local weekday is in its days and
-// from <= now < to, and live when it is active (allowing 30 s early) and its
-// end is after DismissedUntil. The screen moves by the first rule that
-// matches:
+// from <= now < to, and live when it is active allowing 30 s early. The
+// screen moves by the first rule that matches:
 //
-//   - Button: photo → today → week → photo, a slot's screen counting as its
-//     view. Entering today/week sets the timeout to 5 minutes from now,
-//     rounded up to the minute; entering photo clears it, and with
-//     CycleAdvances moves on to the next photo. The screen is no
-//     longer a slot's, and a slot active now is dismissed until its end.
+//   - Button on a slot's screen with a slot active now or live: flip
+//     between today and week. The screen stays the slot's, with no timeout.
+//   - Button otherwise: photo → today → week → photo, a slot's screen
+//     counting as its view. Entering today/week sets the timeout to 5
+//     minutes from now, rounded up to the minute; entering photo clears it,
+//     and with CycleAdvances moves on to the next photo. The screen is no
+//     longer a slot's.
 //   - A timer wake or first contact with a slot live: the slot's view, with
 //     Slot set and no timeout.
 //   - A timer wake on a slot's screen with no slot live: back to photo.
@@ -177,7 +178,7 @@ func Step(prev State, wk Wake, now time.Time, w Want) Decision {
 type triggers struct {
 	first        bool      // no prior state
 	button       bool      // a press
-	dismissTo    time.Time // on a press, the end of the slot active now; zero if none
+	slotPress    bool      // a press on a slot's screen with a slot active now or live
 	slotLive     bool      // a timer wake or first contact with a slot live
 	slot         Slot      // the live slot, when slotLive
 	timeoutDue   bool      // a timer wake on a pressed calendar screen at or after its timeout
@@ -191,19 +192,19 @@ func classify(prev State, wk Wake, now time.Time, w Want) triggers {
 	floor := eff.Truncate(time.Minute)
 	if wk == Button && prev.Valid {
 		t := triggers{button: true, ticksThrough: prev.TicksThrough}
-		// A slot shown early (within earlyWake of its start) is the one the
-		// press dismisses; otherwise a press just before a slot leaves it be.
-		at := now
+		// On a slot's screen, a press flips the view while a slot is active
+		// now, or within earlyWake (a slot shown early). A press just after
+		// the slot ended, before the frame's end-of-slot wake, is a press in
+		// photo mode.
 		if prev.Slot {
-			at = eff
-		}
-		if _, _, end, ok := activeSlot(w, at); ok {
-			t.dismissTo = end
+			_, _, _, atNow := activeSlot(w, now)
+			_, _, _, atEff := activeSlot(w, eff)
+			t.slotPress = atNow || atEff
 		}
 		return t
 	}
 	var t triggers
-	if sl, _, end, ok := activeSlot(w, eff); ok && end.After(prev.DismissedUntil) {
+	if sl, _, _, ok := activeSlot(w, eff); ok {
 		t.slotLive, t.slot = true, sl
 	}
 	if !prev.Valid {
@@ -237,11 +238,14 @@ func transition(prev State, t triggers, now time.Time, w Want) State {
 		}
 	}
 	switch {
+	case t.slotPress:
+		if s.Mode == Today {
+			s.Mode = Week
+		} else {
+			s.Mode = Today
+		}
 	case t.button:
 		s.Slot = false
-		if !t.dismissTo.IsZero() {
-			s.DismissedUntil = t.dismissTo
-		}
 		s.Mode = (s.Mode + 1) % numModes
 		if s.Mode == Photo {
 			if w.CycleAdvances {
@@ -275,7 +279,7 @@ func toPhoto(s State) State {
 // its photo schedule; zero means no such wake. It is the earliest of: the
 // timeout on a pressed calendar screen; the slot's end on a slot's screen,
 // and on a today slot the first quarter hour before that end; and the next
-// start of a slot that isn't dismissed.
+// start of a slot.
 func nextWake(s State, w Want, now time.Time) time.Time {
 	eff := now.Add(earlyWake)
 	// Slot starts count from now, so a press in the 30 s before a start still
@@ -296,7 +300,7 @@ func nextWake(s State, w Want, now time.Time) time.Time {
 	case s.Mode != Photo:
 		timeout = s.TimeoutAt
 	}
-	return earliest(timeout, end, refresh, nextSlotStart(w, from, s.DismissedUntil))
+	return earliest(timeout, end, refresh, nextSlotStart(w, from))
 }
 
 func ceilMinute(t time.Time) time.Time {
