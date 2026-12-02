@@ -43,3 +43,17 @@ func TestInitFrameCreatesPhotoCacheSeries(t *testing.T) {
 		}
 	}
 }
+
+func TestBattery(t *testing.T) {
+	Battery("battery-test", 7, true)
+	if v := testutil.ToFloat64(BatteryPercent.WithLabelValues("battery-test")); v != 7 {
+		t.Errorf("percent = %v, want 7", v)
+	}
+	if v := testutil.ToFloat64(BatteryLow.WithLabelValues("battery-test")); v != 1 {
+		t.Errorf("low = %v, want 1", v)
+	}
+	Battery("battery-test", 55, false)
+	if v := testutil.ToFloat64(BatteryLow.WithLabelValues("battery-test")); v != 0 {
+		t.Errorf("low after charging = %v, want 0", v)
+	}
+}

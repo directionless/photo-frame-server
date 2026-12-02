@@ -53,6 +53,9 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		h.Set("ETag", resp.ETag)
 		h.Set("Cache-Control", "no-store")
 		metrics.Wakes.WithLabelValues(name, wake.String()).Inc()
+		if pct, ok := Battery(r.Header); ok {
+			metrics.Battery(name, pct, pct < LowBatteryPercent)
+		}
 		metrics.Activity(metrics.Serve)
 		if slog.Default().Enabled(r.Context(), slog.LevelDebug) {
 			slog.Debug("frame state", "frame", name, "prev", mode.DecodeETag(r.Header.Get("If-None-Match")),

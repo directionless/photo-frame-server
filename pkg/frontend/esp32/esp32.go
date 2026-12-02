@@ -53,11 +53,21 @@ func WakeFromHeader(h http.Header) mode.Wake {
 // every screen gets the "Battery Low" bar.
 const LowBatteryPercent = 10
 
-// LowBattery reads X-Battery-Percentage: a whole number from 0 up to
-// LowBatteryPercent is low. A missing or unreadable value is not.
-func LowBattery(h http.Header) bool {
+// Battery reads X-Battery-Percentage: a whole number from 0 to 100. ok is
+// false when it is missing or isn't one.
+func Battery(h http.Header) (percent int, ok bool) {
 	pct, err := strconv.Atoi(strings.TrimSpace(h.Get("X-Battery-Percentage")))
-	return err == nil && pct >= 0 && pct < LowBatteryPercent
+	if err != nil || pct < 0 || pct > 100 {
+		return 0, false
+	}
+	return pct, true
+}
+
+// LowBattery reports whether the frame's battery reading is below
+// LowBatteryPercent. A missing or unreadable reading is not low.
+func LowBattery(h http.Header) bool {
+	pct, ok := Battery(h)
+	return ok && pct < LowBatteryPercent
 }
 
 // Serve runs one fetch through the mode machine and renders the result.
