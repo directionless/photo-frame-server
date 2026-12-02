@@ -18,6 +18,7 @@ import (
 // Request is one image fetch from a frame.
 type Request struct {
 	Wake        *mode.Wake // nil ⇒ from X-Rotation-Trigger
+	Want        *mode.Want // nil ⇒ the frame's own; the emulator's calendar toggle
 	Header      http.Header
 	Now         time.Time
 	IfNoneMatch string
@@ -77,7 +78,11 @@ func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Respons
 	if r.Wake != nil {
 		wake = *r.Wake
 	}
-	d := mode.Step(prev, wake, r.Now, f.Want)
+	want := f.Want
+	if r.Want != nil {
+		want = *r.Want
+	}
+	d := mode.Step(prev, wake, r.Now, want)
 	out, st := screens.Render(ctx, f, d.State, r.Now, r.Portrait, LowBattery(r.Header))
 	st.Content = out.Content
 	resp := Response{
@@ -86,7 +91,7 @@ func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Respons
 		ETag:   mode.EncodeETag(st),
 		Screen: st.Mode,
 	}
-	desired := mode.Desired(st, f.Want, r.Now)
+	desired := mode.Desired(st, want, r.Now)
 	if sched, err := cron.Parse(desired.RotateCron); err == nil {
 		resp.NextWake = sched.Next(r.Now.In(f.Loc))
 	}

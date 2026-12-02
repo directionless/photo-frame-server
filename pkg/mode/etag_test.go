@@ -1,6 +1,7 @@
 package mode
 
 import (
+	"bytes"
 	"encoding/binary"
 	"hash/crc32"
 	"strings"
@@ -25,7 +26,6 @@ func slotted() State {
 	s := sample()
 	s.Slot = true
 	s.Pending = true
-	s.DismissedUntil = time.Date(2026, 11, 29, 20, 5, 0, 0, time.UTC)
 	s.TicksThrough = time.Date(2026, 11, 29, 19, 40, 0, 0, time.UTC)
 	return s
 }
@@ -33,7 +33,7 @@ func slotted() State {
 func same(a, b State) bool {
 	return a.Mode == b.Mode && a.TimeoutAt.Equal(b.TimeoutAt) && a.ConfigHash == b.ConfigHash &&
 		a.Seed == b.Seed && a.Pos == b.Pos && a.ListHash == b.ListHash && a.Content == b.Content && a.Valid == b.Valid &&
-		a.Slot == b.Slot && a.Pending == b.Pending && a.DismissedUntil.Equal(b.DismissedUntil) && a.TicksThrough.Equal(b.TicksThrough)
+		a.Slot == b.Slot && a.Pending == b.Pending && a.TicksThrough.Equal(b.TicksThrough)
 }
 
 func TestRoundTrip(t *testing.T) {
@@ -86,4 +86,23 @@ func FuzzDecode(f *testing.F) {
 	f.Fuzz(func(t *testing.T, s string) {
 		_ = DecodeETag(s)
 	})
+}
+
+func TestDecodeIgnoresOldDismissal(t *testing.T) {
+	s := State{Mode: Photo, Seed: 7, Pos: 3, Valid: true}
+	etag := EncodeETag(s)
+	body := strings.TrimPrefix(strings.Trim(etag, `"`), etagPrefix)
+	ps, _, _ := strings.Cut(body, ".")
+	p, _ := b64.DecodeString(ps)
+	if !bytes.Equal(p[25:29], []byte{0, 0, 0, 0}) {
+		t.Fatalf("reserved bytes = %x, want zero", p[25:29])
+	}
+	binary.BigEndian.PutUint32(p[25:], 29_000_000) // an old dismissed-until
+	var crc [4]byte
+	binary.BigEndian.PutUint32(crc[:], crc32.ChecksumIEEE(p))
+	old := `"` + etagPrefix + b64.EncodeToString(p) + "." + b64.EncodeToString(crc[:]) + `"`
+	got := DecodeETag(old)
+	if !got.Valid || got.Seed != 7 || got.Pos != 3 {
+		t.Errorf("decoded = %+v", got)
+	}
 }

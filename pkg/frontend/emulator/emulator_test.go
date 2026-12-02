@@ -142,3 +142,29 @@ func TestEmulatorLowBattery(t *testing.T) {
 		}
 	}
 }
+
+func TestCalendarToggle(t *testing.T) {
+	h := testHandler(t)
+	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
+	first := get(t, h, wakeURL("timer", now, "", "landscape"))
+
+	on := get(t, h, wakeURL("timer", now.Add(time.Minute), first.Header().Get("ETag"), "landscape")+"&calendar=week")
+	if got := on.Header().Get("X-Emulator-Screen"); got != "week" {
+		t.Fatalf("toggle on: screen %q, want week", got)
+	}
+	pressed := get(t, h, wakeURL("button", now.Add(2*time.Minute), on.Header().Get("ETag"), "landscape")+"&calendar=week")
+	if got := pressed.Header().Get("X-Emulator-Screen"); got != "today" {
+		t.Fatalf("press in window: screen %q, want today", got)
+	}
+	off := get(t, h, wakeURL("timer", now.Add(3*time.Minute), pressed.Header().Get("ETag"), "landscape"))
+	if got := off.Header().Get("X-Emulator-Screen"); got != "photo" {
+		t.Errorf("toggle off: screen %q, want photo", got)
+	}
+}
+
+func TestCalendarToggleRejects(t *testing.T) {
+	rec := get(t, testHandler(t), "/emulator/living-room/wake?reason=timer&now=1&calendar=month")
+	if rec.Code != 400 {
+		t.Errorf("calendar=month: %d, want 400", rec.Code)
+	}
+}

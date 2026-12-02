@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/directionless/photo-frame-server/pkg/cron"
 	"github.com/directionless/photo-frame-server/pkg/frontend/esp32"
 	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/screens"
@@ -21,11 +22,16 @@ var pageHTML string
 
 var page = template.Must(template.New("page").Parse(pageHTML))
 
+// allDays is every day of the week, for the calendar toggle's window.
+const allDays cron.Days = 0x7f
+
 // Handler serves GET /emulator/{name} (the page) and
 // GET /emulator/{name}/wake (one simulated fetch).
 //
 // The wake endpoint takes reason=button|timer, now=<unix seconds>,
-// orientation=landscape|portrait and etag=<the last ETag>. It always answers
+// orientation=landscape|portrait, etag=<the last ETag>, and optionally
+// calendar=today|week, which runs the fetch as if an all-day calendar window
+// with that view were scheduled (the frame's config is unchanged). It always answers
 // 200 so the page can read its headers; a frame-level 304 is reported in
 // X-Emulator-Status with an empty body.
 func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
@@ -67,12 +73,29 @@ func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 			http.Error(w, "now must be Unix seconds", http.StatusBadRequest)
 			return
 		}
+		var want *mode.Want
+		switch c := q.Get("calendar"); c {
+		case "":
+		case "today", "week":
+			view := mode.Today
+			if c == "week" {
+				view = mode.Week
+			}
+			wt := f.Want
+			// First, so it wins over an overlapping real window.
+			wt.Slots = append([]mode.Slot{{Days: allDays, From: 0, To: 24 * 60, View: view}}, f.Want.Slots...)
+			want = &wt
+		default:
+			http.Error(w, "calendar must be today or week", http.StatusBadRequest)
+			return
+		}
 		hdr := http.Header{}
 		if q.Get("battery") == "low" {
 			hdr.Set("X-Battery-Percentage", "5")
 		}
 		resp := s.Serve(r.Context(), f, esp32.Request{
 			Wake:        &wake,
+			Want:        want,
 			Header:      hdr,
 			Now:         time.Unix(sec, 0).In(f.Loc),
 			IfNoneMatch: q.Get("etag"),

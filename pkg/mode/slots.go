@@ -38,9 +38,8 @@ func activeSlot(w Want, t time.Time) (sl Slot, start, end time.Time, ok bool) {
 }
 
 // nextSlotStart is the earliest slot start strictly after after, within the
-// next slotLookahead days, among slots whose end is after dismissedUntil.
-// Zero means none.
-func nextSlotStart(w Want, after, dismissedUntil time.Time) time.Time {
+// next slotLookahead days. Zero means none.
+func nextSlotStart(w Want, after time.Time) time.Time {
 	if len(w.Slots) == 0 {
 		return time.Time{}
 	}
@@ -53,8 +52,8 @@ func nextSlotStart(w Want, after, dismissedUntil time.Time) time.Time {
 			if !sl.Days.Has(day.Weekday()) {
 				continue
 			}
-			start, end := slotBounds(sl, day)
-			if start.After(after) && end.After(dismissedUntil) {
+			start, _ := slotBounds(sl, day)
+			if start.After(after) {
 				best = earliest(best, start)
 			}
 		}
