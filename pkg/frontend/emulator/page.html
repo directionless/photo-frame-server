@@ -29,7 +29,8 @@
     <button id="wake">Next scheduled wake</button>
     <button id="skip">+5 min</button>
   </p>
-  <p><label><input type="checkbox" id="portrait"> Portrait</label> <label><input type="checkbox" id="lowbattery"> Low battery</label> <span id="busy">updating…</span></p>
+  <p><label><input type="checkbox" id="portrait"> Portrait</label> <label><input type="checkbox" id="lowbattery"> Low battery</label></p>
+  <p><label><input type="checkbox" id="calendar"> Calendar window</label> <select id="calview" aria-label="Calendar window view"><option value="today">Today</option><option value="week">Week</option></select> <span id="busy">updating…</span></p>
   <dl>
     <dt>Clock</dt><dd id="clock"></dd>
     <dt>Screen</dt><dd id="mode"></dd>
@@ -65,6 +66,7 @@
     const q = new URLSearchParams({ reason, now, orientation: $("portrait").checked ? "portrait" : "landscape" });
     if (etag) q.set("etag", etag);
     if ($("lowbattery").checked) q.set("battery", "low");
+    if ($("calendar").checked) q.set("calendar", $("calview").value);
     $("busy").style.visibility = "visible";
     try {
       const r = await fetch(base + "?" + q, { cache: "no-store" });
@@ -93,6 +95,8 @@
   $("skip").onclick = () => { now += 300; show(); };
   $("portrait").onchange = () => wake("timer");
   $("lowbattery").onchange = () => wake("timer");
+  $("calendar").onchange = () => wake("timer");
+  $("calview").onchange = () => { if ($("calendar").checked) wake("timer"); };
   layout("image/jpeg");
   wake("timer");
 })();

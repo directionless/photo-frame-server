@@ -210,7 +210,9 @@ In the Helm chart, set `debug: true`.
 
 With `emulator: true`, `https://<server>/emulator/<name>` shows a frame in the
 browser with its button, a simulated clock ("Next scheduled wake", "+5 min")
-and a portrait switch. It runs the same code path as a real frame. It has no
+and a portrait switch. A "Calendar window" switch, with a today/week choice,
+acts as if a calendar window were scheduled all day, so you can try calendar
+mode without one in the config. It runs the same code path as a real frame. It has no
 login; keep the server on your LAN.
 
 ## Running it
