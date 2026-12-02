@@ -278,8 +278,8 @@ func toPhoto(s State) State {
 // nextWake is when the frame should next wake for the server's sake, beyond
 // its photo schedule; zero means no such wake. It is the earliest of: the
 // timeout on a pressed calendar screen; the slot's end on a slot's screen,
-// and on a today slot the first quarter hour before that end; and the next
-// start of a slot.
+// and on a today slot showing today the first quarter hour before that end;
+// and the next start of a slot.
 func nextWake(s State, w Want, now time.Time) time.Time {
 	eff := now.Add(earlyWake)
 	// Slot starts count from now, so a press in the 30 s before a start still
@@ -291,9 +291,17 @@ func nextWake(s State, w Want, now time.Time) time.Time {
 	switch {
 	case s.Slot:
 		from = eff
-		if _, _, e, ok := activeSlot(w, eff); ok {
+		// A slot ending within earlyWake (a press in its last seconds) still
+		// needs its end wake.
+		sl, _, e, ok := activeSlot(w, eff)
+		if !ok {
+			sl, _, e, ok = activeSlot(w, now)
+		}
+		if ok {
 			end = e
-			if r := nextRefresh(eff, w.Loc); s.Mode == Today && r.Before(end) {
+			// Redraw only a today slot showing today: on a week slot flipped
+			// to today, a redraw would turn it back to week.
+			if r := nextRefresh(eff, w.Loc); s.Mode == Today && sl.View == Today && r.Before(end) {
 				refresh = r
 			}
 		}

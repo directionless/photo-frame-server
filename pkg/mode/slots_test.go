@@ -313,6 +313,24 @@ func TestPressInLastSecondsOfSlotFlips(t *testing.T) {
 	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(8, 15, 0))
 	d := Step(s, Button, mon(8, 29, 45), w)
 	if d.State.Mode != Week || !d.State.Slot || !d.State.TimeoutAt.IsZero() {
-		t.Errorf("press 15 s before slot end: %+v", d.State)
+		t.Fatalf("press 15 s before slot end: %+v", d.State)
+	}
+	// Still wakes at the slot's end.
+	if got := Desired(d.State, w, mon(8, 29, 45)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 8 1"}) {
+		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 8 1\"]", got)
+	}
+}
+
+func TestWeekSlotFlippedToTodayNoRedraw(t *testing.T) {
+	w := slotWant()
+	w.Slots[0].View = Week
+	s := settled(State{Mode: Week, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(7, 0, 0))
+	d := Step(s, Button, mon(7, 14, 20), w)
+	if d.State.Mode != Today || !d.State.Slot {
+		t.Fatalf("after press: %+v", d.State)
+	}
+	// No quarter-hour redraw: it would turn the window back to week.
+	if got := Desired(d.State, w, mon(7, 14, 20)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 8 1"}) {
+		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 8 1\"]", got)
 	}
 }
