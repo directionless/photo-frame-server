@@ -110,8 +110,10 @@ clean:
 # tag. The push starts .github/workflows/release.yml, which builds, pushes the
 # image and publishes the GitHub release.
 release-major release-minor release-patch:
+	@[ "$$(git rev-parse --abbrev-ref HEAD)" = "main" ] || { echo "must be on main"; exit 1; }
 	@[ -z "$$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes"; exit 1; }
-	git fetch --tags origin
+	git fetch --tags origin main
+	@[ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] || { echo "local main is not up to date with origin/main"; exit 1; }
 	@last=$$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo v0.0.0); \
 	next=$$(echo "$$last" | awk -F. -v part=$(@:release-%=%) '{ \
 		sub(/^v/, "", $$1); \

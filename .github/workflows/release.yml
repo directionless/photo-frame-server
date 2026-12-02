@@ -111,5 +111,5 @@ jobs:
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$TAG" dist/* config.example.yaml "$RUNNER_TEMP"/chart/*.tgz \
-            --verify-tag --draft --generate-notes --title "$TAG" $prerelease
+            --verify-tag --target main --draft --generate-notes --title "$TAG" $prerelease
           gh release edit "$TAG" --draft=false
