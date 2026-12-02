@@ -168,3 +168,16 @@ In the mermaid block: replace `CT ---> |"press · slot dismissed"| PW` and `CW -
 git add README.md docs/button-state-machine.md
 git commit -m "Docs: presses in a calendar slot flip Today and Week"
 ```
+
+### Task 3: Emulator calendar toggle
+
+**Files:**
+- Modify: `pkg/frontend/esp32/esp32.go` (`Request.Want *mode.Want`; `Serve` uses it when non-nil)
+- Modify: `pkg/frontend/emulator/emulator.go` (parse `calendar`, build the override), `pkg/frontend/emulator/page.html` (checkbox + select), `README.md` (Emulator section)
+- Test: `pkg/frontend/emulator/emulator_test.go`
+
+- [ ] **Step 1:** `TestCalendarToggle`: wake `calendar=week` → `X-Emulator-Screen: week`; button with that ETag and `calendar=week` → `today`; timer wake without `calendar` → `photo`. `TestCalendarToggleRejects`: `calendar=month` → 400.
+- [ ] **Step 2:** Run `go test ./pkg/frontend/emulator/`; expect both to FAIL (screen photo; status 200).
+- [ ] **Step 3:** Implement. The override is a copy of `f.Want` with `Slots` = `[{Days: 0x7f, From: 0, To: 24*60, View: v}]` followed by a clone of the frame's slots.
+- [ ] **Step 4:** `go test ./... && golangci-lint run ./...` green; check the page in the browser (toggle on → week; press → today; off → photo).
+- [ ] **Step 5:** Commit.

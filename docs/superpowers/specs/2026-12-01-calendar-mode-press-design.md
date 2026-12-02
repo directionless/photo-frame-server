@@ -74,3 +74,23 @@ See `docs/button-state-machine.md` for the two modes.
 
 Update `docs/button-state-machine.md`, the README, and the comments in
 `pkg/mode/mode.go`.
+
+## Addendum: emulator calendar toggle (approved 2026-12-01)
+
+The emulator page gets a "Calendar window" checkbox with a Today/Week
+picker, so Calendar Mode can be tried on any frame without stepping the
+simulated clock into a real window.
+
+- Changing either control triggers a timer wake, like the Portrait switch.
+- The wake endpoint takes `calendar=today|week` (absent = off; anything else
+  is a 400). When set, that fetch runs with the frame's `Want` plus a window
+  in front of its slots: every day, 00:00–24:00, the chosen view. First, so
+  it wins over an overlapping real window. The frame's config is never
+  changed.
+- The override reaches the mode machine through a new optional
+  `esp32.Request.Want *mode.Want` (nil means the frame's own), because
+  `screens.Frame` holds a mutex and can't be copied.
+- Turning the toggle off is the window ending: the next wake returns to
+  photo. The all-day window never ends while on (its midnight end is met by
+  the next day's start).
+- Not doing: window times on the page; anything for real frames.
