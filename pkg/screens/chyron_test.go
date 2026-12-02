@@ -142,7 +142,7 @@ func renderChyron(t *testing.T, s *bytesSource, on bool) Output {
 	f := newFrame(t, t.TempDir(), nil)
 	f.Photos = photos.NewPool(s)
 	f.Chyron, f.Country = on, "US"
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false, false)
 	return out
 }
 
@@ -205,7 +205,7 @@ func TestRenderPairChyron(t *testing.T) {
 	})
 	f := newFrame(t, dir, nil)
 	f.Misfit, f.Chyron, f.Country = photos.MisfitPair, true, "US"
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 1, Valid: true}, at(14, 0), false)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 1, Valid: true}, at(14, 0), false, false)
 	img := decodeJPEG(t, out.Body)
 	rgba := image.NewRGBA(img.Bounds())
 	draw.Draw(rgba, rgba.Bounds(), img, img.Bounds().Min, draw.Src)

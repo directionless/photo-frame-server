@@ -66,8 +66,22 @@ var PhotoCache = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Help: "Photo lookups on the request path, one per try and failed tries included, by frame and result (hit_prefetch, hit_disk or miss).",
 }, []string{"frame", "result"})
 
+// BatteryPercent is each frame's battery level as it last reported it. A
+// frame has no series until it first sends a reading.
+var BatteryPercent = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+	Name: "photo_frame_server_battery_percent",
+	Help: "Each frame's battery level, in percent, as it last reported it.",
+}, []string{"frame"})
+
+// BatteryLow is 1 while a frame's last reading was low enough to draw the
+// Battery Low bar, 0 otherwise.
+var BatteryLow = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+	Name: "photo_frame_server_battery_low",
+	Help: "1 while a frame's last battery reading draws the Battery Low bar, 0 otherwise.",
+}, []string{"frame"})
+
 func init() {
-	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache)
+	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache, BatteryPercent, BatteryLow)
 }
 
 // Activity records that an activity just succeeded. It panics on a name not
@@ -77,6 +91,16 @@ func Activity(name string) {
 		panic(fmt.Sprintf("metrics: unknown activity %q", name))
 	}
 	lastActivity.WithLabelValues(name).SetToCurrentTime()
+}
+
+// Battery records a frame's battery reading and whether it counts as low.
+func Battery(frame string, percent int, low bool) {
+	BatteryPercent.WithLabelValues(frame).Set(float64(percent))
+	v := 0.0
+	if low {
+		v = 1
+	}
+	BatteryLow.WithLabelValues(frame).Set(v)
 }
 
 // InitFrame creates a frame's wake, photo error and photo cache counters so

@@ -119,3 +119,26 @@ func TestErrors(t *testing.T) {
 		t.Errorf("bad now: %d", rec.Code)
 	}
 }
+
+func TestEmulatorLowBattery(t *testing.T) {
+	h := testHandler(t)
+	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		battery string
+		red     bool
+	}{{"low", true}, {"", false}} {
+		target := wakeURL("timer", now, "", "landscape")
+		if c.battery != "" {
+			target += "&battery=" + c.battery
+		}
+		rec := get(t, h, target)
+		img, err := jpeg.Decode(rec.Body)
+		if err != nil {
+			t.Fatalf("battery=%q: %v", c.battery, err)
+		}
+		r, g, b, _ := img.At(2, 2).RGBA()
+		if red := r>>8 > 200 && g>>8 < 60 && b>>8 < 60; red != c.red {
+			t.Errorf("battery=%q: top-left red %v, want %v", c.battery, red, c.red)
+		}
+	}
+}

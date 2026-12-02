@@ -14,6 +14,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"math"
@@ -67,15 +68,16 @@ type Output struct {
 // portrait swaps width and height; BMPs are always returned in the panel's
 // native orientation. It returns st updated: when the photo pool's contents
 // changed since st.ListHash, the shuffle restarts with a new seed.
-func Render(ctx context.Context, f *Frame, st mode.State, now time.Time, portrait bool) (Output, mode.State) {
+// lowBattery draws the "Battery Low" bar across the top; it is never cached.
+func Render(ctx context.Context, f *Frame, st mode.State, now time.Time, portrait, lowBattery bool) (Output, mode.State) {
 	size := f.Device.Size
 	if portrait {
 		size = image.Pt(size.Y, size.X)
 	}
 	if st.Mode == mode.Photo {
-		return renderPhoto(ctx, f, st, size)
+		return renderPhoto(ctx, f, st, size, lowBattery)
 	}
-	return renderCalendar(ctx, f, st, now.In(f.Loc), size, portrait), st
+	return renderCalendar(ctx, f, st, now.In(f.Loc), size, portrait, lowBattery), st
 }
 
 // photoBudget bounds one photo request, and openLimit one photo's fetch within
@@ -87,7 +89,7 @@ var (
 	openLimit   = 15 * time.Second
 )
 
-func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point) (Output, mode.State) {
+func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point, lowBattery bool) (Output, mode.State) {
 	ctx, cancel := context.WithTimeout(ctx, photoBudget)
 	defer cancel()
 	list, h, failed := f.Photos.List(ctx)
@@ -115,6 +117,13 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 		}
 		st.Pos = s.Pos
 		f.startPrefetch(list, st.Seed, s.Pos+1, size, f.Misfit)
+		if lowBattery {
+			if barred, err := withBatteryBar(out); err != nil {
+				slog.Warn("drawing the battery bar", "frame", f.Name, "err", err)
+			} else {
+				out = barred
+			}
+		}
 		return out, st
 	}
 	if ctx.Err() != nil {
@@ -122,15 +131,37 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 		slog.Warn("photo time budget spent", "frame", f.Name, "budget", photoBudget)
 	}
 	if len(screens) == 0 && len(list) > 0 {
-		return messageOutput(f, size, "No photos", "All photos skipped: wrong orientation for this frame"), st
+		return messageOutput(f, size, "No photos", "All photos skipped: wrong orientation for this frame", lowBattery), st
 	}
-	return messageOutput(f, size, "No photos", f.Photos.String()), st
+	return messageOutput(f, size, "No photos", f.Photos.String(), lowBattery), st
 }
 
-// messageOutput is a one-message screen: a title and a line under it.
-func messageOutput(f *Frame, size image.Point, title, text string) Output {
+// withBatteryBar returns out, a JPEG photo screen, with the low-battery bar
+// drawn on it. It works on a copy: out.Body may be the cache's or the
+// prefetch slot's, and must stay without the bar.
+func withBatteryBar(out Output) (Output, error) {
+	src, err := jpeg.Decode(bytes.NewReader(out.Body))
+	if err != nil {
+		return Output{}, fmt.Errorf("decoding: %w", err)
+	}
+	img := image.NewRGBA(src.Bounds())
+	draw.Draw(img, img.Bounds(), src, src.Bounds().Min, draw.Src)
+	render.BatteryBarRGBA(img)
+	var buf bytes.Buffer
+	if err := photos.EncodeJPEG(&buf, img); err != nil {
+		return Output{}, fmt.Errorf("encoding: %w", err)
+	}
+	return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, nil
+}
+
+// messageOutput is a one-message screen: a title and a line under it, with
+// the low-battery bar when lowBattery.
+func messageOutput(f *Frame, size image.Point, title, text string, lowBattery bool) Output {
 	msg := render.Message(size, f.Device.Palette, title, text)
-	return bmpOutput(render.ToNative(msg), hashOf([]byte("no photos:"+text+fmt.Sprint(size))))
+	if lowBattery {
+		(&render.Canvas{Img: msg, Pal: f.Device.Palette}).BatteryBar()
+	}
+	return bmpOutput(render.ToNative(msg), hashOf([]byte(fmt.Sprint("no photos:", text, size, lowBattery))))
 }
 
 // mixOrientation folds a frame's orientation into the pool's hash, so turning
@@ -319,7 +350,7 @@ func (f *Frame) preparePhoto(ctx context.Context, p photos.Photo, size image.Poi
 	return img, newLabel(taken, meta.GPS, f.Country), nil
 }
 
-func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time, size image.Point, portrait bool) Output {
+func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time, size image.Point, portrait, lowBattery bool) Output {
 	y, m, d := now.Date()
 	from := time.Date(y, m, d, 0, 0, 0, 0, f.Loc)
 	days := 1
@@ -340,7 +371,10 @@ func renderCalendar(ctx context.Context, f *Frame, st mode.State, now time.Time,
 	} else {
 		img = render.Today(v, size, f.Device.Palette)
 	}
-	return bmpOutput(render.ToNative(img), calendarContent(st, portrait, now, evs, note))
+	if lowBattery {
+		(&render.Canvas{Img: img, Pal: f.Device.Palette}).BatteryBar()
+	}
+	return bmpOutput(render.ToNative(img), calendarContent(st, portrait, now, evs, note, lowBattery))
 }
 
 func bmpOutput(img image.Image, content [4]byte) Output {
@@ -351,11 +385,12 @@ func bmpOutput(img image.Image, content [4]byte) Output {
 
 // calendarContent identifies a calendar screen by what it shows: mode,
 // orientation, date, note, and each event with whether it is soon enough to
-// highlight, has started and has ended. The clock itself is left out, so an
-// unchanged calendar can be a 304.
-func calendarContent(st mode.State, portrait bool, now time.Time, evs []calendar.Event, note string) [4]byte {
+// highlight, has started and has ended, and whether the low-battery bar is
+// drawn. The clock itself is left out, so an unchanged calendar can be a 304;
+// the battery is in, so a battery that drops still gets its bar.
+func calendarContent(st mode.State, portrait bool, now time.Time, evs []calendar.Event, note string, lowBattery bool) [4]byte {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "%d|%v|%s|%s\n", st.Mode, portrait, now.Format("2006-01-02"), note)
+	fmt.Fprintf(&b, "%d|%v|%s|%s|%v\n", st.Mode, portrait, now.Format("2006-01-02"), note, lowBattery)
 	for _, e := range evs {
 		fmt.Fprintf(&b, "%s|%d|%d|%v|%v|%v|%v\n", e.Title, e.Start.Unix(), e.End.Unix(), e.AllDay,
 			render.Soon(e, now), !now.Before(e.Start), !e.End.After(now))

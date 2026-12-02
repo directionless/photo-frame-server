@@ -19,9 +19,11 @@ import (
 	"github.com/directionless/photo-frame-server/pkg/calendar"
 	"github.com/directionless/photo-frame-server/pkg/cron"
 	"github.com/directionless/photo-frame-server/pkg/device"
+	"github.com/directionless/photo-frame-server/pkg/metrics"
 	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/photos"
 	"github.com/directionless/photo-frame-server/pkg/screens"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 var ny = func() *time.Location {
@@ -354,5 +356,85 @@ func TestSlotViaServe(t *testing.T) {
 	}
 	if got := mode.DecodeETag(end.ETag).Pos; got != pos0+1 {
 		t.Errorf("Pos after slot = %d, want %d", got, pos0+1)
+	}
+}
+
+func TestLowBattery(t *testing.T) {
+	for v, want := range map[string]bool{
+		"": false, "9": true, " 9 ": true, "0": true, "10": false,
+		"100": false, "9.5": false, "-1": false, "abc": false,
+	} {
+		h := http.Header{}
+		if v != "" {
+			h.Set("X-Battery-Percentage", v)
+		}
+		if got := LowBattery(h); got != want {
+			t.Errorf("LowBattery(%q) = %v, want %v", v, got, want)
+		}
+	}
+	if LowBattery(http.Header{}) {
+		t.Error("missing header is low")
+	}
+}
+
+func batteryHeader(trig, pct string) http.Header {
+	h := trigger(trig)
+	h.Set("X-Battery-Percentage", pct)
+	return h
+}
+
+// The calendar's content hash leaves the clock out so an unchanged calendar
+// can be a 304; the battery flag must still get through.
+func TestBatteryBarDefeats304(t *testing.T) {
+	f, _ := testFrame(t)
+	s := &Server{}
+	ctx := context.Background()
+	p := s.Serve(ctx, f, Request{Header: batteryHeader("schedule", "80"), Now: at(14, 0, 2)})
+	cal := s.Serve(ctx, f, Request{Header: batteryHeader("rotate_button", "80"), Now: at(14, 58, 10), IfNoneMatch: p.ETag})
+	fine := s.Serve(ctx, f, Request{Header: batteryHeader("schedule", "80"), Now: at(14, 59, 0), IfNoneMatch: cal.ETag})
+	if fine.Status != http.StatusNotModified {
+		t.Fatalf("unchanged calendar, battery fine: status %d, want 304", fine.Status)
+	}
+	low := s.Serve(ctx, f, Request{Header: batteryHeader("schedule", "5"), Now: at(14, 59, 0), IfNoneMatch: cal.ETag})
+	if low.Status != http.StatusOK || low.ETag == cal.ETag {
+		t.Fatalf("battery low: status %d, etag changed %v", low.Status, low.ETag != cal.ETag)
+	}
+	back := s.Serve(ctx, f, Request{Header: batteryHeader("schedule", "50"), Now: at(14, 59, 0), IfNoneMatch: low.ETag})
+	if back.Status != http.StatusOK || back.Output.Content != cal.Output.Content {
+		t.Errorf("charged: status %d, content back to the first %v", back.Status, back.Output.Content == cal.Output.Content)
+	}
+}
+
+func TestHandlerBatteryMetrics(t *testing.T) {
+	f, _ := testFrame(t)
+	f.Name = "battery-metrics"
+	h := Handler(&Server{}, map[string]*screens.Frame{f.Name: f}, map[string]string{f.Name: "sekrit"})
+	fetch := func(pct string) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/frame/"+f.Name, nil)
+		req.Header.Set("Authorization", "Bearer sekrit")
+		req.Header.Set("X-Rotation-Trigger", "schedule")
+		if pct != "" {
+			req.Header.Set("X-Battery-Percentage", pct)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	low := func() float64 { return testutil.ToFloat64(metrics.BatteryLow.WithLabelValues(f.Name)) }
+	pct := func() float64 { return testutil.ToFloat64(metrics.BatteryPercent.WithLabelValues(f.Name)) }
+
+	fetch("7")
+	if low() != 1 || pct() != 7 {
+		t.Errorf("at 7%%: low %v, percent %v", low(), pct())
+	}
+	fetch("") // no reading: the last one stands
+	if low() != 1 || pct() != 7 {
+		t.Errorf("after a fetch without the header: low %v, percent %v", low(), pct())
+	}
+	fetch("abc")
+	if low() != 1 || pct() != 7 {
+		t.Errorf("after an unreadable header: low %v, percent %v", low(), pct())
+	}
+	fetch("80")
+	if low() != 0 || pct() != 80 {
+		t.Errorf("at 80%%: low %v, percent %v", low(), pct())
 	}
 }

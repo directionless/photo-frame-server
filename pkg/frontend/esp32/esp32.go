@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/cron"
@@ -47,6 +49,27 @@ func WakeFromHeader(h http.Header) mode.Wake {
 	return mode.Timer
 }
 
+// LowBatteryPercent is the battery level, as the frame reports it, below which
+// every screen gets the "Battery Low" bar.
+const LowBatteryPercent = 10
+
+// Battery reads X-Battery-Percentage: a whole number from 0 to 100. ok is
+// false when it is missing or isn't one.
+func Battery(h http.Header) (percent int, ok bool) {
+	pct, err := strconv.Atoi(strings.TrimSpace(h.Get("X-Battery-Percentage")))
+	if err != nil || pct < 0 || pct > 100 {
+		return 0, false
+	}
+	return pct, true
+}
+
+// LowBattery reports whether the frame's battery reading is below
+// LowBatteryPercent. A missing or unreadable reading is not low.
+func LowBattery(h http.Header) bool {
+	pct, ok := Battery(h)
+	return ok && pct < LowBatteryPercent
+}
+
 // Serve runs one fetch through the mode machine and renders the result.
 func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Response {
 	prev := mode.DecodeETag(r.IfNoneMatch)
@@ -55,7 +78,7 @@ func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Respons
 		wake = *r.Wake
 	}
 	d := mode.Step(prev, wake, r.Now, f.Want)
-	out, st := screens.Render(ctx, f, d.State, r.Now, r.Portrait)
+	out, st := screens.Render(ctx, f, d.State, r.Now, r.Portrait, LowBattery(r.Header))
 	st.Content = out.Content
 	resp := Response{
 		Status: http.StatusOK,

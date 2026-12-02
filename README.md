@@ -157,6 +157,13 @@ Helm below). Endpoints:
 `photo-frame-server -version` prints the version, which `/metrics` also
 reports as `service_build_info`.
 
+When a frame reports a battery below 10% (its `X-Battery-Percentage`
+header), every screen it gets has a red "Battery Low" bar across the top,
+until it reports 10% or more. No setting is needed. `/metrics` has each
+frame's last reading as `photo_frame_server_battery_percent{frame}` and
+`photo_frame_server_battery_low{frame}` (1 while the bar is shown); a frame
+has neither until it first sends a reading.
+
 ### Helm
 
 Each release pushes the chart to GHCR as an OCI chart, versioned like the

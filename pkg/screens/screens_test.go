@@ -107,7 +107,7 @@ func decodeBMP(t *testing.T, b []byte) image.Image {
 func TestRenderPhoto(t *testing.T) {
 	dir := photoDir(t, "a.jpg", "b.jpg")
 	f := newFrame(t, dir, nil)
-	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true}, at(14, 0), false)
+	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true}, at(14, 0), false, false)
 	if out.ContentType != "image/jpeg" {
 		t.Fatalf("content type %q", out.ContentType)
 	}
@@ -121,7 +121,7 @@ func TestRenderPhoto(t *testing.T) {
 
 func TestRenderPhotoPortrait(t *testing.T) {
 	f := newFrame(t, photoDir(t, "a.jpg"), nil)
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), true)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), true, false)
 	if b := decodeJPEG(t, out.Body).Bounds(); b.Dx() != 480 || b.Dy() != 800 {
 		t.Errorf("portrait photo is %v", b)
 	}
@@ -130,7 +130,7 @@ func TestRenderPhotoPortrait(t *testing.T) {
 func TestRenderEmptyFolder(t *testing.T) {
 	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "missing")} {
 		f := newFrame(t, dir, nil)
-		out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+		out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false, false)
 		if out.ContentType != "image/bmp" {
 			t.Fatalf("content type %q", out.ContentType)
 		}
@@ -154,7 +154,7 @@ func (emptySource) Open(context.Context, photos.Photo) (io.ReadCloser, error) {
 func TestRenderEmptySourceOnly(t *testing.T) {
 	f := newFrame(t, t.TempDir(), nil)
 	f.Photos = photos.NewPool(emptySource{})
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false, false)
 	if out.ContentType != "image/bmp" {
 		t.Fatalf("content type %q", out.ContentType)
 	}
@@ -166,7 +166,7 @@ func TestRenderEmptySourceOnly(t *testing.T) {
 func TestRenderEmptyAlbumWithFolder(t *testing.T) {
 	f := newFrame(t, t.TempDir(), nil)
 	f.Photos = photos.NewPool(emptySource{}, photos.NewFolder(photoDir(t, "a.jpg")))
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false, false)
 	if out.ContentType != "image/jpeg" {
 		t.Fatalf("content type %q, want the folder's photo", out.ContentType)
 	}
@@ -194,7 +194,7 @@ func TestRenderSkipsBadPhoto(t *testing.T) {
 			break
 		}
 	}
-	out, _ := Render(context.Background(), f, st, at(14, 0), false)
+	out, _ := Render(context.Background(), f, st, at(14, 0), false, false)
 	if out.ContentType != "image/jpeg" {
 		t.Errorf("fell back to %q, want the good photo", out.ContentType)
 	}
@@ -203,7 +203,7 @@ func TestRenderSkipsBadPhoto(t *testing.T) {
 func TestRenderTodayNoCalendar(t *testing.T) {
 	f := newFrame(t, photoDir(t, "a.jpg"), nil)
 	for _, m := range []mode.Mode{mode.Today, mode.Week} {
-		out, _ := Render(context.Background(), f, mode.State{Mode: m, Valid: true}, at(14, 0), false)
+		out, _ := Render(context.Background(), f, mode.State{Mode: m, Valid: true}, at(14, 0), false, false)
 		if out.ContentType != "image/bmp" {
 			t.Fatalf("%v: content type %q", m, out.ContentType)
 		}
@@ -228,7 +228,7 @@ func TestRenderTodayNoCalendar(t *testing.T) {
 
 func TestRenderPortraitCalendarIsNative(t *testing.T) {
 	f := newFrame(t, photoDir(t, "a.jpg"), nil)
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Week, Valid: true}, at(14, 0), true)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Week, Valid: true}, at(14, 0), true, false)
 	if b := decodeBMP(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
 		t.Errorf("portrait BMP is %v, want native 800×480", b)
 	}
@@ -237,20 +237,20 @@ func TestRenderPortraitCalendarIsNative(t *testing.T) {
 func TestCalendarContent(t *testing.T) {
 	evs := []calendar.Event{{Title: "Tea", Start: at(15, 30), End: at(16, 0)}}
 	st := mode.State{Mode: mode.Today, Valid: true}
-	a := calendarContent(st, false, at(14, 58), evs, "")
-	if b := calendarContent(st, false, at(15, 0), evs, ""); a != b {
+	a := calendarContent(st, false, at(14, 58), evs, "", false)
+	if b := calendarContent(st, false, at(15, 0), evs, "", false); a != b {
 		t.Error("content changed with only the clock moving")
 	}
-	if b := calendarContent(st, false, at(16, 1), evs, ""); a == b {
+	if b := calendarContent(st, false, at(16, 1), evs, "", false); a == b {
 		t.Error("content unchanged after an event ended")
 	}
-	if b := calendarContent(st, false, at(14, 58), nil, ""); a == b {
+	if b := calendarContent(st, false, at(14, 58), nil, "", false); a == b {
 		t.Error("content unchanged with different events")
 	}
-	if b := calendarContent(st, false, at(14, 58), evs, "Calendar unavailable"); a == b {
+	if b := calendarContent(st, false, at(14, 58), evs, "Calendar unavailable", false); a == b {
 		t.Error("content unchanged with a note")
 	}
-	if early, soon := calendarContent(st, false, at(13, 29), evs, ""), calendarContent(st, false, at(13, 30), evs, ""); early == soon {
+	if early, soon := calendarContent(st, false, at(13, 29), evs, "", false), calendarContent(st, false, at(13, 30), evs, "", false); early == soon {
 		t.Error("content unchanged when an event came within the highlight window")
 	}
 }
@@ -261,11 +261,11 @@ func TestFolderChangeReseeds(t *testing.T) {
 	_, before := listing(t, photoDir(t, "a.jpg"))
 	_, after := listing(t, dir)
 	st := mode.State{Mode: mode.Photo, Seed: 9, Pos: 5, ListHash: before, Valid: true}
-	_, got := Render(context.Background(), f, st, at(14, 0), false)
+	_, got := Render(context.Background(), f, st, at(14, 0), false, false)
 	if got.Pos != 0 || got.Seed == 9 || got.ListHash != after {
 		t.Errorf("state after folder change = %+v", got)
 	}
-	_, same := Render(context.Background(), f, got, at(15, 0), false)
+	_, same := Render(context.Background(), f, got, at(15, 0), false, false)
 	if same.Seed != got.Seed || same.Pos != got.Pos {
 		t.Errorf("unchanged folder reseeded: %+v", same)
 	}
@@ -285,7 +285,7 @@ func TestNoteText(t *testing.T) {
 
 func TestRenderEmptyFolderPortraitIsNative(t *testing.T) {
 	f := newFrame(t, t.TempDir(), nil)
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), true)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), true, false)
 	if b := decodeBMP(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
 		t.Errorf("portrait No-photos BMP is %v, want native 800×480", b)
 	}
@@ -329,7 +329,7 @@ func renderFake(t *testing.T, src *fakeSource) (string, map[string]float64) {
 	for _, s := range stages {
 		before[s] = errCount(f.Name, s)
 	}
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false, false)
 	delta := map[string]float64{}
 	for _, s := range stages {
 		delta[s] = errCount(f.Name, s) - before[s]
@@ -450,7 +450,7 @@ func openCache(t *testing.T, dir string) *photos.Cache {
 }
 
 func renderAt(f *Frame, portrait bool) Output {
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), portrait)
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), portrait, false)
 	return out
 }
 
@@ -626,7 +626,7 @@ func pairFrame(t *testing.T, w, h int, portrait bool) (Output, color.RGBA, color
 	})
 	f := newFrame(t, dir, nil)
 	f.Misfit = photos.MisfitPair
-	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 1, Valid: true}, at(14, 0), portrait)
+	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 1, Valid: true}, at(14, 0), portrait, false)
 	list, _ := listing(t, dir)
 	size := image.Pt(800, 480)
 	if portrait {
@@ -667,7 +667,7 @@ func TestRenderPairStackedPortrait(t *testing.T) {
 
 func TestRenderContainSquare(t *testing.T) {
 	dir := writeFiles(t, map[string][]byte{"sq.jpg": solidJPEG(t, 100, 100, red)})
-	out, _ := Render(context.Background(), newFrame(t, dir, nil), mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
+	out, _ := Render(context.Background(), newFrame(t, dir, nil), mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false, false)
 	img := decodeJPEG(t, out.Body)
 	if !near(img, 50, 240, white) || !near(img, 400, 240, red) {
 		t.Errorf("square not drawn whole on white: edge %v, middle %v", img.At(50, 240), img.At(400, 240))
@@ -681,8 +681,8 @@ func TestRenderAllSkipped(t *testing.T) {
 	})
 	f := newFrame(t, dir, nil)
 	f.Misfit = photos.MisfitSkip
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false)
-	want := messageOutput(f, image.Pt(800, 480), "No photos", "All photos skipped: wrong orientation for this frame")
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Valid: true}, at(14, 0), false, false)
+	want := messageOutput(f, image.Pt(800, 480), "No photos", "All photos skipped: wrong orientation for this frame", false)
 	if out.ContentType != "image/bmp" || out.Content != want.Content || !bytes.Equal(out.Body, want.Body) {
 		t.Errorf("got %s %x, want the all-skipped message %x", out.ContentType, out.Content, want.Content)
 	}
@@ -720,11 +720,11 @@ func TestRenderPhotoPosIsStable(t *testing.T) {
 		}
 	}
 	start := st.Pos
-	out1, st1 := Render(context.Background(), f, st, at(14, 0), false)
+	out1, st1 := Render(context.Background(), f, st, at(14, 0), false, false)
 	if st1.Pos <= start || st1.Seed != st.Seed {
 		t.Fatalf("from partner position %d got position %d (seed %d, was %d), want a later screen", start, st1.Pos, st1.Seed, st.Seed)
 	}
-	out2, st2 := Render(context.Background(), f, st1, at(14, 5), false)
+	out2, st2 := Render(context.Background(), f, st1, at(14, 5), false, false)
 	if out1.Content != out2.Content || st1.Pos != st2.Pos || st2.Seed != st.Seed {
 		t.Errorf("render at %d then %d, content %x then %x", st1.Pos, st2.Pos, out1.Content, out2.Content)
 	}
@@ -769,7 +769,7 @@ func TestRenderPairFailedPhotoSkipsPair(t *testing.T) {
 			break
 		}
 	}
-	out, got := Render(context.Background(), f, st, at(14, 0), false)
+	out, got := Render(context.Background(), f, st, at(14, 0), false, false)
 	if out.ContentType != "image/jpeg" || got.Pos != screens[1].Pos {
 		t.Errorf("got %s at %d, want the next screen at %d", out.ContentType, got.Pos, screens[1].Pos)
 	}
@@ -777,12 +777,12 @@ func TestRenderPairFailedPhotoSkipsPair(t *testing.T) {
 
 func TestOrientationFlipReseeds(t *testing.T) {
 	f := newFrame(t, photoDir(t, "a.jpg", "b.jpg", "c.jpg"), nil)
-	_, land := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true}, at(14, 0), false)
-	_, port := Render(context.Background(), f, land, at(14, 5), true)
+	_, land := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true}, at(14, 0), false, false)
+	_, port := Render(context.Background(), f, land, at(14, 5), true, false)
 	if port.Seed == land.Seed || port.Pos != 0 {
 		t.Errorf("after turning: seed %d pos %d, was seed %d", port.Seed, port.Pos, land.Seed)
 	}
-	_, again := Render(context.Background(), f, port, at(14, 10), true)
+	_, again := Render(context.Background(), f, port, at(14, 10), true, false)
 	if again.Seed != port.Seed || again.Pos != port.Pos {
 		t.Errorf("same orientation reseeded: %+v then %+v", port, again)
 	}
