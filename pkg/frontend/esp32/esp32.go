@@ -55,7 +55,7 @@ func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Respons
 		wake = *r.Wake
 	}
 	d := mode.Step(prev, wake, r.Now, f.Want)
-	out, st := screens.Render(ctx, f, d.State, r.Now, r.Portrait)
+	out, st := screens.Render(ctx, f, d.State, r.Now, r.Portrait, false)
 	st.Content = out.Content
 	resp := Response{
 		Status: http.StatusOK,

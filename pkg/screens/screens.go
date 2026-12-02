@@ -14,6 +14,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"math"
@@ -67,13 +68,14 @@ type Output struct {
 // portrait swaps width and height; BMPs are always returned in the panel's
 // native orientation. It returns st updated: when the photo pool's contents
 // changed since st.ListHash, the shuffle restarts with a new seed.
-func Render(ctx context.Context, f *Frame, st mode.State, now time.Time, portrait bool) (Output, mode.State) {
+// lowBattery draws the "Battery Low" bar across the top; it is never cached.
+func Render(ctx context.Context, f *Frame, st mode.State, now time.Time, portrait, lowBattery bool) (Output, mode.State) {
 	size := f.Device.Size
 	if portrait {
 		size = image.Pt(size.Y, size.X)
 	}
 	if st.Mode == mode.Photo {
-		return renderPhoto(ctx, f, st, size)
+		return renderPhoto(ctx, f, st, size, lowBattery)
 	}
 	return renderCalendar(ctx, f, st, now.In(f.Loc), size, portrait), st
 }
@@ -87,7 +89,7 @@ var (
 	openLimit   = 15 * time.Second
 )
 
-func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point) (Output, mode.State) {
+func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point, lowBattery bool) (Output, mode.State) {
 	ctx, cancel := context.WithTimeout(ctx, photoBudget)
 	defer cancel()
 	list, h, failed := f.Photos.List(ctx)
@@ -115,6 +117,13 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 		}
 		st.Pos = s.Pos
 		f.startPrefetch(list, st.Seed, s.Pos+1, size, f.Misfit)
+		if lowBattery {
+			if barred, err := withBatteryBar(out); err != nil {
+				slog.Warn("drawing the battery bar", "frame", f.Name, "err", err)
+			} else {
+				out = barred
+			}
+		}
 		return out, st
 	}
 	if ctx.Err() != nil {
@@ -125,6 +134,24 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point)
 		return messageOutput(f, size, "No photos", "All photos skipped: wrong orientation for this frame"), st
 	}
 	return messageOutput(f, size, "No photos", f.Photos.String()), st
+}
+
+// withBatteryBar returns out, a JPEG photo screen, with the low-battery bar
+// drawn on it. It works on a copy: out.Body may be the cache's or the
+// prefetch slot's, and must stay without the bar.
+func withBatteryBar(out Output) (Output, error) {
+	src, err := jpeg.Decode(bytes.NewReader(out.Body))
+	if err != nil {
+		return Output{}, fmt.Errorf("decoding: %w", err)
+	}
+	img := image.NewRGBA(src.Bounds())
+	draw.Draw(img, img.Bounds(), src, src.Bounds().Min, draw.Src)
+	render.BatteryBarRGBA(img)
+	var buf bytes.Buffer
+	if err := photos.EncodeJPEG(&buf, img); err != nil {
+		return Output{}, fmt.Errorf("encoding: %w", err)
+	}
+	return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, nil
 }
 
 // messageOutput is a one-message screen: a title and a line under it.

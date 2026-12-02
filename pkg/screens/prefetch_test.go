@@ -66,7 +66,7 @@ func newPrefetchSource(t *testing.T, names ...string) *prefetchSource {
 }
 
 func renderState(f *Frame, st mode.State) (Output, mode.State) {
-	return Render(context.Background(), f, st, at(14, 0), false)
+	return Render(context.Background(), f, st, at(14, 0), false, false)
 }
 
 var landscape = image.Pt(800, 480)
