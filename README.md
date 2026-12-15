@@ -326,18 +326,18 @@ The chart's source is in
 
 ## Development
 
-Needs Go and golangci-lint (`brew install golangci-lint`).
+Needs Go, and `brew install golangci-lint actionlint zizmor`.
 
 ```bash
 make hooks   # once per clone: run the checks on commit and push
-make check   # lint, guard, tests, govulncheck: what CI runs
+make check   # lint, workflows, guard, tests, govulncheck
 make build   # ./photo-frame-server, versioned from git describe
 make dist    # every release binary and SHA256SUMS, in dist/
 ```
 
-The commit hook runs `make lint guard`: golangci-lint (config in
-`.golangci.yml`, including an allowlist of modules), `go mod tidy`, and
-`scripts/guard`, which stops private calendar URLs, home directory paths and
+The commit hook runs `make lint workflows guard`: golangci-lint (config in
+`.golangci.yml`, including an allowlist of modules), `go mod tidy`,
+actionlint and zizmor on the GitHub workflows, and `scripts/guard`, which stops private calendar URLs, home directory paths and
 files over 1 MB from being committed. The push hook runs `make test vuln`.
 
 Calendar screens have golden images in `pkg/render/testdata/golden`;
@@ -354,7 +354,7 @@ make release-patch   # or release-minor, release-major
 ```
 
 That tags the next version and pushes the tag. The push runs
-`.github/workflows/release.yml`, which runs `make check` and `make dist`,
+`.github/workflows/release.yml`, which runs the checks, then `make dist`,
 pushes the image, and publishes the GitHub release with every asset in place.
 Turn on release immutability in the repository settings, so a published
 release's tag and assets can't change.

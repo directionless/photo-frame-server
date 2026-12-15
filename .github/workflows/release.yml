@@ -19,7 +19,28 @@ permissions:
   contents: read
 
 jobs:
+  # The checks run code from dependencies and tools, so they get a read-only
+  # token, and the cache is fine: nothing from this job is published.
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # zizmor: ignore[cache-poisoning] v7.1.0; publishes nothing
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          install-only: true
+      - run: make lint guard test vuln
+
+  # Builds from source with no cache. Any run on main can write the cache and
+  # Go doesn't verify the compiled packages in it, so a tampered entry would
+  # end up in the binaries, signed as ours.
   release:
+    needs: check
     runs-on: ubuntu-latest
     permissions:
       contents: write     # create the release
@@ -37,15 +58,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-
-      # make check runs golangci-lint. Keep the version in step with
-      # GOLANGCI_LINT_VERSION in the Makefile.
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.15.0
-          install-only: true
-
-      - run: make check
+          cache: false
 
       - run: make dist VERSION="$TAG"
 

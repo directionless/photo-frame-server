@@ -31,17 +31,22 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 # doesn't pin, so `make lint` warns when yours differs. To move it, change it
 # here and in .github/workflows/test.yml.
 GOLANGCI_LINT_VERSION := 2.15.0
+# The same for the workflow linters, installed by the workflows job in
+# .github/workflows/test.yml.
+ACTIONLINT_VERSION := 1.7.12
+ZIZMOR_VERSION     := 1.33.1
 
-.PHONY: help hooks build test lint guard vuln check chart generate-placesdb dist image clean release-major release-minor release-patch
+.PHONY: help hooks build test lint workflows guard vuln check chart generate-placesdb dist image clean release-major release-minor release-patch
 
 help:
 	@echo "make hooks    use .githooks/ in this clone (once per clone)"
 	@echo "make build    build ./$(BINARY) for this machine"
 	@echo "make test     run the tests with the race detector"
 	@echo "make lint     golangci-lint (gofmt, vet, staticcheck, ...) and go mod tidy"
+	@echo "make workflows  actionlint and zizmor on .github/workflows"
 	@echo "make guard    no private calendar URLs, home paths or big files in git"
 	@echo "make vuln     govulncheck (needs the network)"
-	@echo "make check    lint, guard, test and vuln: what CI runs"
+	@echo "make check    lint, workflows, guard, test and vuln (CI also runs make chart)"
 	@echo "make generate-placesdb   refresh the embedded city list from GeoNames (needs the network)"
 	@echo "make chart    helm lint the chart and check what it renders (needs helm)"
 	@echo "make dist     release binaries and SHA256SUMS in $(DIST)/"
@@ -49,7 +54,7 @@ help:
 	@echo "make release-patch|minor|major   tag the next version and push the tag"
 	@echo "version: $(VERSION)"
 
-# Git then runs .githooks/pre-commit (make lint guard) and .githooks/pre-push
+# Git then runs .githooks/pre-commit (make lint workflows guard) and .githooks/pre-push
 # (make test vuln).
 hooks:
 	git config core.hooksPath .githooks
@@ -69,13 +74,24 @@ lint:
 	golangci-lint run ./...
 	go mod tidy -diff
 
+# actionlint finds broken workflows, zizmor insecure ones. Offline, so it's
+# fast enough for every commit.
+workflows:
+	@for t in actionlint zizmor; do command -v $$t >/dev/null || { echo "$$t not found: brew install $$t"; exit 1; }; done
+	@v=$$(actionlint --version | head -1); [ "$$v" = "$(ACTIONLINT_VERSION)" ] || \
+		echo "warning: actionlint $$v here, CI uses $(ACTIONLINT_VERSION)"
+	@v=$$(zizmor --version | cut -d' ' -f2); [ "$$v" = "$(ZIZMOR_VERSION)" ] || \
+		echo "warning: zizmor $$v here, CI uses $(ZIZMOR_VERSION)"
+	actionlint
+	zizmor --offline --quiet .github/workflows
+
 guard:
 	scripts/guard
 
 vuln:
 	go run $(GOVULNCHECK) ./...
 
-check: lint guard test vuln
+check: lint workflows guard test vuln
 
 # Not in check, so the git hooks don't need helm; CI runs it.
 chart:
@@ -109,11 +125,18 @@ clean:
 # Cut a release: bump the newest vX.Y.Z tag, tag HEAD with it and push the
 # tag. The push starts .github/workflows/release.yml, which builds, pushes the
 # image and publishes the GitHub release.
+#
+# Only from main, matching origin/main: every tag is then a commit on main,
+# which is what the release page's "N commits to main since this release"
+# counts from. It also warns when the repo doesn't have immutable releases on
+# (needs gh, signed in with admin on the repo).
 release-major release-minor release-patch:
 	@[ "$$(git rev-parse --abbrev-ref HEAD)" = "main" ] || { echo "must be on main"; exit 1; }
 	@[ -z "$$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes"; exit 1; }
 	git fetch --tags origin main
 	@[ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] || { echo "local main is not up to date with origin/main"; exit 1; }
+	@gh api 'repos/{owner}/{repo}/immutable-releases' >/dev/null 2>&1 || \
+		echo "warning: couldn't confirm immutable releases are on. Turn them on with: gh api -X PUT 'repos/{owner}/{repo}/immutable-releases'"
 	@last=$$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo v0.0.0); \
 	next=$$(echo "$$last" | awk -F. -v part=$(@:release-%=%) '{ \
 		sub(/^v/, "", $$1); \
