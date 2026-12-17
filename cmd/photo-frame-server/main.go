@@ -14,6 +14,8 @@ import (
 	"os/signal"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -84,15 +86,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	logger := newLogger(stderr, *debug)
 	slog.SetDefault(logger)
-	h, frames, err := handler(cfg, &http.Client{Timeout: 30 * time.Second}, logger, *debug)
+	var ready atomic.Bool
+	h, frames, err := handler(cfg, &http.Client{Timeout: 30 * time.Second}, logger, *debug, ready.Load)
 	if err != nil {
 		slog.Error("setup failed", "err", err)
 		return 1
-	}
-	// List iCloud albums now, so the first wake after a restart finds a
-	// listing rather than waiting on Apple. Albums shared by frames list once.
-	for _, f := range frames {
-		f.Photos.Warm()
 	}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
@@ -105,7 +103,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	changed := watchSecrets(ctx, cfg, time.Minute)
+	go func() {
+		warmAll(ctx, frames, startupListLimit)
+		ready.Store(true)
+	}()
+	// Changed secrets are only acted on if they still make a valid config.
+	changed := watchSecrets(ctx, cfg, time.Minute, func() (*config.Config, error) {
+		return config.Load(*cfgPath, *secretsDir)
+	})
 	slog.Info("listening", "addr", cfg.Listen, "version", version.Version, "frames", len(cfg.Frames), "emulator", cfg.Emulator, "debug", *debug)
 	code := 0
 	select {
@@ -132,26 +137,91 @@ func run(args []string, stdout, stderr io.Writer) int {
 // a restart for new secrets can be told apart from a crash.
 const exitSecretsChanged = 3
 
-// watchSecrets checks the config's referenced secrets every interval and
-// sends the changed names once, the first time any change. With no refs the
-// channel never fires.
-func watchSecrets(ctx context.Context, cfg *config.Config, every time.Duration) <-chan []string {
+// changedRefs returns the sorted names whose values differ between old and
+// next, or that only one has; nil when they match.
+func changedRefs(old, next map[string]string) []string {
+	var keys []string
+	for k, v := range old {
+		if nv, ok := next[k]; !ok || nv != v {
+			keys = append(keys, k)
+		}
+	}
+	for k := range next {
+		if _, ok := old[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// startupListLimit bounds how long the server waits for its first album
+// listings before it reports ready, so a slow Apple can't hold up a rollout.
+const startupListLimit = 60 * time.Second
+
+// warmAll lists every frame's iCloud albums, so the first wake after a
+// restart finds a listing rather than waiting on Apple, and returns when
+// they have all finished, successfully or not, or after limit. Albums shared
+// by frames list once.
+func warmAll(ctx context.Context, frames map[string]*screens.Frame, limit time.Duration) {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, f := range frames {
+		wg.Go(func() { f.Photos.Warm(ctx) })
+	}
+	wg.Wait()
+	slog.Info("ready", "took", time.Since(start).Round(time.Millisecond), "gave_up_waiting", ctx.Err() != nil)
+}
+
+// watchSecrets checks the config's referenced secrets every interval. When
+// any have changed, it loads the config again with load. If that succeeds
+// and its secrets differ from cfg's, it sends their names once. If it fails,
+// it logs the error once per distinct error, sets the secrets_rejected
+// metric, and keeps watching, so the server carries on with the old values
+// until the secrets are fixed (or changed back). With no refs the channel
+// never fires.
+func watchSecrets(ctx context.Context, cfg *config.Config, every time.Duration, load func() (*config.Config, error)) <-chan []string {
 	out := make(chan []string, 1)
+	metrics.SecretsRejected.Set(0)
 	if len(cfg.SecretRefs()) == 0 {
 		return out
 	}
 	go func() {
 		t := time.NewTicker(every)
 		defer t.Stop()
+		lastErr := ""
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if keys := cfg.ChangedSecrets(); keys != nil {
-					out <- keys
-					return
+			}
+			var keys []string
+			if cfg.ChangedSecrets() != nil {
+				next, err := load()
+				if err != nil {
+					// Config errors name fields and keys, never secret values.
+					metrics.SecretsRejected.Set(1)
+					if msg := err.Error(); msg != lastErr {
+						slog.Error("changed secrets make an invalid config; still running with the old values", "err", err)
+						lastErr = msg
+					}
+					continue
 				}
+				// Named from the config just validated, not the check above:
+				// a file read mid-write there must not count as a change.
+				keys = changedRefs(cfg.SecretRefs(), next.SecretRefs())
+			}
+			if keys != nil {
+				out <- keys
+				return
+			}
+			if lastErr != "" {
+				slog.Info("secrets are back to the values the server is running with", "rejected", lastErr)
+				metrics.SecretsRejected.Set(0)
+				lastErr = ""
 			}
 		}
 	}()
@@ -185,8 +255,8 @@ func newLogger(w io.Writer, debug bool) *slog.Logger {
 
 // handler is the server's whole HTTP handler, and the frames it serves; with
 // debug, every request is logged in full.
-func handler(cfg *config.Config, client *http.Client, logger *slog.Logger, debug bool) (http.Handler, map[string]*screens.Frame, error) {
-	mux, frames, err := newMux(cfg, client)
+func handler(cfg *config.Config, client *http.Client, logger *slog.Logger, debug bool, ready func() bool) (http.Handler, map[string]*screens.Frame, error) {
+	mux, frames, err := newMux(cfg, client, ready)
 	if err != nil || !debug {
 		return mux, frames, err
 	}
@@ -301,8 +371,8 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 }
 
 // newMux builds the HTTP routes for a loaded config, and returns the frames
-// they serve.
-func newMux(cfg *config.Config, client *http.Client) (http.Handler, map[string]*screens.Frame, error) {
+// they serve. ready says whether /readyz reports ready; nil means always.
+func newMux(cfg *config.Config, client *http.Client, ready func() bool) (http.Handler, map[string]*screens.Frame, error) {
 	frames, tokens, err := newFrames(cfg, client)
 	if err != nil {
 		return nil, nil, err
@@ -315,7 +385,17 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, map[string]*
 		mux.Handle("/emulator/", emulator.Handler(server, frames))
 	}
 	mux.Handle("GET /{$}", indexHandler(frames, cfg.Emulator))
+	// Liveness: the server is up.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok\n") // a probe that hung up: nothing to do
+	})
+	// Readiness: the startup album listings have finished, or given up, so a
+	// rollout only moves traffic to a server that can answer frames quickly.
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if ready != nil && !ready() {
+			http.Error(w, "listing albums", http.StatusServiceUnavailable)
+			return
+		}
 		_, _ = io.WriteString(w, "ok\n") // a probe that hung up: nothing to do
 	})
 	mux.Handle("GET /metrics", promhttp.Handler())

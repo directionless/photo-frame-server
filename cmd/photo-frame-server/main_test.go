@@ -14,10 +14,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/directionless/photo-frame-server/pkg/config"
+	"github.com/directionless/photo-frame-server/pkg/metrics"
 	"github.com/directionless/photo-frame-server/pkg/photos"
 )
 
@@ -60,7 +64,7 @@ func server(t *testing.T, emulator bool) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux, _, err := newMux(cfg, http.DefaultClient)
+	mux, _, err := newMux(cfg, http.DefaultClient, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +215,7 @@ func TestDebugLogging(t *testing.T) {
 	for _, debug := range []bool{false, true} {
 		var buf bytes.Buffer
 		logger := newLogger(&buf, debug)
-		h, _, err := handler(cfg, http.DefaultClient, logger, debug)
+		h, _, err := handler(cfg, http.DefaultClient, logger, debug, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -320,7 +324,7 @@ func TestPhotoSourcesICloudShared(t *testing.T) {
 }
 
 func TestMuxICloudSources(t *testing.T) {
-	if _, _, err := newMux(iCloudConfig(t), http.DefaultClient); err != nil {
+	if _, _, err := newMux(iCloudConfig(t), http.DefaultClient, nil); err != nil {
 		t.Fatalf("icloud entries rejected: %v", err)
 	}
 }
@@ -365,7 +369,7 @@ func TestPhotoCacheUnusable(t *testing.T) {
 	if l := logs.String(); !strings.Contains(l, "level=WARN") || !strings.Contains(l, "photo cache") {
 		t.Errorf("no warning logged:\n%s", l)
 	}
-	mux, _, err := newMux(cfg, http.DefaultClient)
+	mux, _, err := newMux(cfg, http.DefaultClient, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +464,7 @@ func TestWatchSecrets(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	changed := watchSecrets(ctx, cfg, 10*time.Millisecond)
+	changed := watchSecrets(ctx, cfg, 10*time.Millisecond, func() (*config.Config, error) { return config.Load(refP, dir) })
 	if err := os.WriteFile(filepath.Join(dir, "TOK"), []byte("two"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -478,8 +482,95 @@ func TestWatchSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case keys := <-watchSecrets(ctx, plain, 10*time.Millisecond):
+	case keys := <-watchSecrets(ctx, plain, 10*time.Millisecond, func() (*config.Config, error) { return plain, nil }):
 		t.Errorf("no refs, but reported %q", keys)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// TestWatchSecretsRejectsInvalid: changed secrets that make an invalid config
+// are not acted on. The server keeps its old values, the metric says so, and
+// it reloads once the secrets are valid again.
+func TestWatchSecretsRejectsInvalid(t *testing.T) {
+	dir := t.TempDir()
+	tok := filepath.Join(dir, "TOK")
+	write := func(v string) {
+		t.Helper()
+		if err := os.WriteFile(tok, []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one")
+	b, err := os.ReadFile(writeConfig(t, false, "America/New_York"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refP := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(refP, bytes.Replace(b, []byte("token: tok"), []byte("token: {secret: TOK}"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(refP, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected := func() float64 { return testutil.ToFloat64(metrics.SecretsRejected) }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	changed := watchSecrets(ctx, cfg, 5*time.Millisecond, func() (*config.Config, error) { return config.Load(refP, dir) })
+
+	write("") // an empty secret is an invalid config
+	waitUntil(t, "secrets_rejected = 1", func() bool { return rejected() == 1 })
+	select {
+	case keys := <-changed:
+		t.Fatalf("invalid secrets reported as a change: %q", keys)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	write("one") // back to the running value
+	waitUntil(t, "secrets_rejected = 0", func() bool { return rejected() == 0 })
+
+	write("three") // valid and new: reload
+	select {
+	case keys := <-changed:
+		if !slices.Equal(keys, []string{"TOK"}) {
+			t.Errorf("keys = %q", keys)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("valid change not reported")
+	}
+}
+
+// waitUntil polls cond until it holds, for up to a second.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestReadyz(t *testing.T) {
+	var ready atomic.Bool
+	mux, _, err := newMux(iCloudConfig(t), http.DefaultClient, ready.Load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) int {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		return rec.Code
+	}
+	if c := get("/readyz"); c != http.StatusServiceUnavailable {
+		t.Errorf("/readyz before ready = %d, want 503", c)
+	}
+	if c := get("/healthz"); c != http.StatusOK {
+		t.Errorf("/healthz before ready = %d, want 200 (liveness doesn't wait)", c)
+	}
+	ready.Store(true)
+	if c := get("/readyz"); c != http.StatusOK {
+		t.Errorf("/readyz when ready = %d, want 200", c)
 	}
 }

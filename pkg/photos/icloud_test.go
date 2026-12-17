@@ -622,8 +622,7 @@ func TestICloudDownloadErrorHidesLink(t *testing.T) {
 
 func TestICloudWarm(t *testing.T) {
 	at := newAlbumTest(t)
-	at.album.Warm() // starts listing without waiting
-	at.waitIdle()
+	at.album.Warm(t.Context()) // lists, and waits for it
 	if n := at.apple.count("real webstream"); n != 1 {
 		t.Fatalf("listings after Warm = %d, want 1", n)
 	}
@@ -631,7 +630,7 @@ func TestICloudWarm(t *testing.T) {
 		t.Errorf("no listing line with photos and took:\n%s", at.logs.String())
 	}
 	// Fresh: neither Warm nor List asks Apple again.
-	at.album.Warm()
+	at.album.Warm(t.Context())
 	at.waitIdle()
 	if got := at.mustList(); !slices.Equal(got, []string{guid1, guid2}) {
 		t.Errorf("List = %q", got)
@@ -639,12 +638,23 @@ func TestICloudWarm(t *testing.T) {
 	if n := at.apple.count("real webstream"); n != 1 {
 		t.Errorf("listings = %d, want still 1", n)
 	}
+	// Warm gives up waiting when ctx ends; the refresh carries on.
+	at.clock.add(albumFresh)
+	at.apple.hold()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	at.album.Warm(ctx)
+	if ctx.Err() == nil {
+		t.Error("Warm returned before ctx ended, with Apple held")
+	}
+	at.apple.release()
+	at.waitIdle()
 	// Stale: Warm refreshes.
 	at.clock.add(albumFresh)
-	at.album.Warm()
+	at.album.Warm(t.Context())
 	at.waitIdle()
-	if n := at.apple.count("real webstream"); n != 2 {
-		t.Errorf("listings after a stale Warm = %d, want 2", n)
+	if n := at.apple.count("real webstream"); n != 3 {
+		t.Errorf("listings after a stale Warm = %d, want 3", n)
 	}
 }
 

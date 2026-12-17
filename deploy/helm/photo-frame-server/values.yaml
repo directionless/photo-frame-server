@@ -63,6 +63,11 @@ service:
 # For example, scrape annotations if your Prometheus uses them.
 podAnnotations: {}
 
+# Seconds a stopping pod keeps serving before the server shuts down, while
+# the Service and any gateway stop routing to it. Uses the native preStop
+# sleep (Kubernetes 1.30 and later). 0 turns it off.
+shutdownDelaySeconds: 5
+
 # Log every request in full (-debug). For setting up a frame, not for
 # everyday use.
 debug: false

@@ -130,12 +130,12 @@ type warmSource struct {
 	warmed int
 }
 
-func (s *warmSource) Warm() { s.warmed++ }
+func (s *warmSource) Warm(context.Context) { s.warmed++ }
 
 func TestPoolWarm(t *testing.T) {
 	w := &warmSource{fakeSource: fakeSource{name: "album"}}
 	p := NewPool(&fakeSource{name: "folder"}, w)
-	p.Warm()
+	p.Warm(t.Context())
 	if w.warmed != 1 {
 		t.Errorf("warmed %d times, want 1", w.warmed)
 	}

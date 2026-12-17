@@ -124,11 +124,14 @@ token: "a-plain-token"               # also fine, for a config you don't share
 ```
 
 Secrets are read once, at startup. Every minute the server re-reads the ones
-the config refers to, and if one has changed, it shuts down and exits with
-status 3, so whatever runs it (Kubernetes, systemd with `Restart=always`)
-starts it again with the new value. Each rotation shows as one container
-restart. Secret files the config doesn't refer to are never read, so adding
-one doesn't restart anything.
+the config refers to, and if one has changed, it loads the config again with
+the new values. If that works, it shuts down and exits with status 3, so
+whatever runs it (Kubernetes, systemd with `Restart=always`) starts it again
+with the new value. Each rotation shows as one container restart. If the new
+values make an invalid config (a malformed album link, say), it logs the
+error, sets `photo_frame_server_secrets_rejected` to 1, and keeps running
+with the old values until the secret is fixed. Secret files the config
+doesn't refer to are never read, so adding one doesn't restart anything.
 
 - `photo_schedule`: when the photo changes, in the firmware's cron syntax
   (`minute hour day-of-week`), up to 6 rules. `["0 * *"]` is hourly,
@@ -223,7 +226,9 @@ Each release has static binaries for linux (amd64, arm64) and macOS (arm64),
 their `SHA256SUMS`, build provenance, a container image,
 `ghcr.io/directionless/photo-frame-server:<version>`, and a Helm chart (see
 Helm below). Endpoints:
-`/frame/<name>`, `/emulator/<name>`, `/healthz`, `/metrics` (Prometheus).
+`/frame/<name>`, `/emulator/<name>`, `/healthz` (liveness: the server is
+up), `/readyz` (readiness: 503 until the startup iCloud album listings have
+finished or failed, 60 s at most), `/metrics` (Prometheus).
 
 `photo-frame-server -version` prints the version, which `/metrics` also
 reports as `service_build_info`.
@@ -234,6 +239,8 @@ until it reports 10% or more. No setting is needed. `/metrics` has each
 frame's last reading as `photo_frame_server_battery_percent{frame}` and
 `photo_frame_server_battery_low{frame}` (1 while the bar is shown); a frame
 has neither until it first sends a reading.
+`photo_frame_server_secrets_rejected` is 1 while changed secrets are being
+rejected as invalid (see Config).
 
 ### Helm
 
@@ -309,7 +316,16 @@ spec:
 
 When ESO updates the Secret, kubelet updates the mounted files within a
 minute or two, and the server exits to reload them (see Config): a rotation
-takes effect within about three minutes, with no extra controller.
+takes effect within about three minutes, with no extra controller. A value
+that makes an invalid config is rejected and the server keeps the old one.
+
+Rollouts don't leave frames without a server: the chart starts the new pod
+first (`maxSurge: 1`, `maxUnavailable: 0`), routes to it only once `/readyz`
+passes, and gives a stopping pod `shutdownDelaySeconds` (default 5) of
+continued serving before it shuts down, using the native `preStop` sleep
+(Kubernetes 1.30+; set 0 to turn it off). An exit to reload secrets restarts
+the same container, so a frame waking in those few seconds gets no answer and
+tries again at its next wake.
 
 The chart gives the server a photo cache on an `emptyDir` volume, so there is
 no storage to provision: it lasts as long as the pod and starts empty after a

@@ -16,6 +16,13 @@ metadata:
     {{- include "photo-frame-server.labels" . | nindent 4 }}
 spec:
   replicas: 1
+  # Start the new pod and wait for it to be ready before stopping the old
+  # one, so a frame waking mid-rollout always finds a server.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       {{- include "photo-frame-server.selectorLabels" . | nindent 6 }}
@@ -70,8 +77,19 @@ spec:
               containerPort: 8080
           livenessProbe:
             httpGet: { path: /healthz, port: http }
+          # Ready once the startup album listings have finished (60s at
+          # most), so traffic moves only to a server that can answer.
           readinessProbe:
-            httpGet: { path: /healthz, port: http }
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 2
+          {{- with .Values.shutdownDelaySeconds }}
+          # Keep serving while the Service and gateway stop sending traffic
+          # here, before the server is told to shut down.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ . }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

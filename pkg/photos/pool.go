@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Pool is a frame's photo sources, listed together.
@@ -17,14 +18,16 @@ type Pool struct {
 // NewPool returns a Pool of sources, in order.
 func NewPool(sources ...Source) *Pool { return &Pool{sources: sources} }
 
-// Warm starts listing, in the background, each source that lists slowly
-// enough to have a Warm method (an iCloud album). It doesn't wait.
-func (p *Pool) Warm() {
+// Warm lists, together, each source that lists slowly enough to have a Warm
+// method (an iCloud album), and waits until they are done or ctx is.
+func (p *Pool) Warm(ctx context.Context) {
+	var wg sync.WaitGroup
 	for _, s := range p.sources {
-		if w, ok := s.(interface{ Warm() }); ok {
-			w.Warm()
+		if w, ok := s.(interface{ Warm(context.Context) }); ok {
+			wg.Go(func() { w.Warm(ctx) })
 		}
 	}
+	wg.Wait()
 }
 
 // String lists the sources' names, e.g. "/photos/a, iCloud album …".

@@ -46,6 +46,13 @@ want '- /etc/photo-frame-server/config/config.yaml'
 lacks '^ *subPath:'
 want 'automountServiceAccountToken: false'
 want 'helm.sh/chart: photo-frame-server-0.0.0-dev'
+# Rollouts: the new pod is ready before the old one stops, readiness waits
+# for the album listings, and a stopping pod keeps serving briefly.
+want 'maxSurge: 1'
+want 'maxUnavailable: 0'
+want 'path: /readyz'
+want 'path: /healthz'
+want 'seconds: 5$'
 
 # The config the chart renders must load in the server.
 tmp=$(mktemp -d)
@@ -73,6 +80,9 @@ fi
 
 out=$(helm template t "$chart" --set-json 'config={"frames":{}}')
 lacks 'secrets-dir'
+
+out=$(helm template t "$chart" -f "$values" --set shutdownDelaySeconds=0)
+lacks 'preStop'
 
 # As Flux installs it from an OCIRepository: the version carries the chart's
 # digest as build metadata (0.2.1+2842af6f01e3). And an image pinned by

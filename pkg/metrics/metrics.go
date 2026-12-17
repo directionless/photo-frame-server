@@ -80,8 +80,16 @@ var BatteryLow = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 	Help: "1 while a frame's last battery reading draws the Battery Low bar, 0 otherwise.",
 }, []string{"frame"})
 
+// SecretsRejected is 1 while the referenced secrets have changed to values
+// that don't make a valid config, so the server keeps running with the old
+// ones; 0 otherwise. It starts at 0.
+var SecretsRejected = prometheus.NewGauge(prometheus.GaugeOpts{
+	Name: "photo_frame_server_secrets_rejected",
+	Help: "1 while changed secrets are rejected as invalid and the server runs with the old values, 0 otherwise.",
+})
+
 func init() {
-	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache, BatteryPercent, BatteryLow)
+	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache, BatteryPercent, BatteryLow, SecretsRejected)
 }
 
 // Activity records that an activity just succeeded. It panics on a name not

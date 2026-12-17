@@ -150,17 +150,25 @@ func (a *ICloudAlbum) List(ctx context.Context) ([]Photo, error) {
 	return a.result()
 }
 
-// Warm starts listing the album in the background, unless its listing is
-// fresh or a refresh is running or failed recently. It doesn't wait. Called
-// at startup, so the first frame to wake finds a listing.
-func (a *ICloudAlbum) Warm() {
+// Warm lists the album, unless its listing is fresh or a refresh failed
+// recently, and waits until that refresh (or one already running) ends or ctx
+// is done. Called at startup, so the first frame to wake finds a listing. The
+// refresh carries on if ctx ends first.
+func (a *ICloudAlbum) Warm(ctx context.Context) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	now := a.now()
-	if a.ok && now.Sub(a.fetched) < albumFresh {
+	if !a.ok || now.Sub(a.fetched) >= albumFresh {
+		a.startRefreshLocked(now)
+	}
+	done := a.done
+	a.mu.Unlock()
+	if done == nil {
 		return
 	}
-	a.startRefreshLocked(now)
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // startRefreshLocked starts a background refresh, unless one is running or
