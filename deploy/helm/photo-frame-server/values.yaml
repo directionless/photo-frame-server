@@ -4,7 +4,9 @@ image:
   # own version. Set it when installing the chart from a git checkout.
   tag: ""
   # Pins the image: sha256:..., used with the tag as <repository>:<tag>@<digest>.
-  # Keep it out of tag, which also labels the pod's objects.
+  # Keep it out of tag, which also labels the pod's objects. A released
+  # chart sets it to the image released with it (scripts/package-chart), so
+  # leave both unset to run that image. Set both to run a different one.
   digest: ""
   pullPolicy: IfNotPresent
 

@@ -109,11 +109,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
           CHARTS: oci://ghcr.io/${{ github.repository_owner }}/charts
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           version="${TAG#v}"
-          helm package deploy/helm/photo-frame-server \
-            --version "$version" --app-version "$version" \
-            --destination "$RUNNER_TEMP/chart"
+          # The chart pins the image just pushed, so pinning the chart is
+          # enough.
+          scripts/package-chart "$version" "$IMAGE_DIGEST" "$RUNNER_TEMP/chart"
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
           helm push "$RUNNER_TEMP/chart/photo-frame-server-$version.tgz" "$CHARTS"
 

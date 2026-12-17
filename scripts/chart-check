@@ -95,6 +95,23 @@ want 'image: "ghcr.io/directionless/photo-frame-server:0.2.1@sha256:f1be6c43613d
 want 'helm.sh/chart: photo-frame-server-0.2.1_2842af6f01e3'
 want 'app.kubernetes.io/version: "0.2.1"'
 
+# As a release packages it (scripts/package-chart): the image digest is the
+# chart's default, so values that don't set the image still pin it.
+digest=sha256:0d5a4f5e6d2f5b8c1a9e7b3c4d6f8a0b2c4e6f8a0b1c3d5e7f9a1b3c5d7e9f0a
+mkdir "$tmp/release"
+scripts/package-chart 0.3.0 "$digest" "$tmp/release" >/dev/null
+out=$(helm template t "$tmp/release/photo-frame-server-0.3.0.tgz" -f "$values")
+labels_ok "release"
+want "image: \"ghcr.io/directionless/photo-frame-server:0.3.0@$digest\""
+want 'app.kubernetes.io/version: "0.3.0"'
+# The git checkout's chart is untouched.
+grep -qx '  digest: ""' "$chart/values.yaml" ||
+	{ echo "chart-check: package-chart changed $chart/values.yaml" >&2; fail=1; }
+if scripts/package-chart 0.3.0 sha256:abc "$tmp/release" >/dev/null 2>&1; then
+	echo "chart-check: package-chart took a malformed digest; want an error" >&2
+	fail=1
+fi
+
 # A tag too long or odd for a label still makes a valid one.
 out=$(helm template t "$chart" -f "$values" --set image.tag=0.2.1-really-long-prerelease-name-that-goes-on-and-on-past-63-chars)
 labels_ok "long tag"

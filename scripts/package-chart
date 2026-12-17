@@ -1,0 +1,28 @@
+#!/bin/sh
+# Packages the Helm chart as a release ships it: versioned like the release,
+# and with the image's digest as the default image.digest, so the chart pins
+# its exact image and a deployment pins both by pinning the chart.
+#   scripts/package-chart VERSION DIGEST OUTDIR
+# Run by the release workflow, and by scripts/chart-check with a made-up
+# digest.
+set -eu
+[ $# -eq 3 ] || { echo "usage: $0 VERSION DIGEST OUTDIR" >&2; exit 2; }
+version=$1 digest=$2 out=$3
+cd "$(git rev-parse --show-toplevel)"
+chart=deploy/helm/photo-frame-server
+
+printf '%s\n' "$digest" | grep -qxE 'sha256:[0-9a-f]{64}' ||
+	{ echo "package-chart: digest $digest: want sha256: and 64 hex digits" >&2; exit 1; }
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cp -R "$chart" "$tmp/"
+values=$tmp/photo-frame-server/values.yaml
+# The one place the chart's values set the digest. Fail rather than ship a
+# chart without it if that line ever changes.
+[ "$(grep -cx '  digest: ""' "$values")" -eq 1 ] ||
+	{ echo "package-chart: $chart/values.yaml needs exactly one line '  digest: \"\"'" >&2; exit 1; }
+sed "s|^  digest: \"\"\$|  digest: $digest|" "$values" > "$tmp/values.yaml"
+mv "$tmp/values.yaml" "$values"
+
+helm package "$tmp/photo-frame-server" --version "$version" --app-version "$version" --destination "$out"

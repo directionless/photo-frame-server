@@ -245,8 +245,10 @@ rejected as invalid (see Config).
 ### Helm
 
 Each release pushes the chart to GHCR as an OCI chart, versioned like the
-release. Install it with a values file that holds the config and names the
-Secret with its secrets:
+release. The chart pins that release's image by digest, so pinning the
+chart (by version, or by digest as Flux can) pins the image too; leave
+`image.tag` and `image.digest` unset. Install it with a values file that
+holds the config and names the Secret with its secrets:
 
 ```bash
 helm install photo-frames oci://ghcr.io/directionless/charts/photo-frame-server --version X.Y.Z -f values.yaml
