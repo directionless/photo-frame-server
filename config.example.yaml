@@ -40,8 +40,9 @@ frames:
     # "directory" (JPEG/PNG, subfolders included) or an "icloud" link.
     photos:
       - directory: /photos/family
-      # A public iCloud shared-album link
-      # (https://www.icloud.com/sharedalbum/#...). It is a secret, like the
+      # A public iCloud shared-album link: the older
+      # https://www.icloud.com/sharedalbum/#... or the newer
+      # https://photos.icloud.com/shared/album/... It is a secret, like the
       # calendar URLs. iPhone HEIC photos in an album arrive as JPEG.
       # - icloud: {secret: FAMILY_ALBUM_URL}
     # Draw each photo's date (month and year) and place on a bar along its

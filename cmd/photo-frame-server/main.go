@@ -194,7 +194,7 @@ type photoSources struct {
 	client  *http.Client
 	cache   *photos.Cache // remembers folder photo sizes; may be nil
 	folders map[string]*photos.Folder
-	albums  map[string]*photos.ICloudAlbum // by album token
+	albums  map[string]*photos.ICloudAlbum // by link style and album token
 }
 
 // source returns the source for e. label says where e is configured; an album
@@ -205,10 +205,14 @@ func (ps *photoSources) source(e config.PhotoSource, label string) photos.Source
 		if ps.albums == nil {
 			ps.albums = map[string]*photos.ICloudAlbum{}
 		}
-		a := ps.albums[token]
+		key, newAlbum := "sharedalbum:"+token, photos.NewICloudAlbum
+		if e.ICloudShared() {
+			key, newAlbum = "shared/album:"+token, photos.NewICloudSharedAlbum
+		}
+		a := ps.albums[key]
 		if a == nil {
-			a = photos.NewICloudAlbum(token, label, ps.client)
-			ps.albums[token] = a
+			a = newAlbum(token, label, ps.client)
+			ps.albums[key] = a
 		}
 		return a
 	}

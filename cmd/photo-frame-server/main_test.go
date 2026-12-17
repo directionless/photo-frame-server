@@ -259,7 +259,8 @@ func TestPhotoSourcesShared(t *testing.T) {
 }
 
 // iCloudConfig loads a config whose frames b and a each list the albums
-// ALBUM1 plus a folder; a also lists ALBUM2, ahead of ALBUM1.
+// ALBUM1 plus a folder; a also lists ALBUM2, ahead of ALBUM1, and b a
+// newer-style link with ALBUM1's token.
 func iCloudConfig(t *testing.T) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
@@ -274,6 +275,7 @@ frames:
     photos:
       - directory: %[1]s
       - icloud: "https://www.icloud.com/sharedalbum/#ALBUM1"
+      - icloud: "https://photos.icloud.com/shared/album/ALBUM1"
   a:
     type: esp32-photoframe
     device: reterminal-e1002
@@ -307,6 +309,9 @@ func TestPhotoSourcesICloudShared(t *testing.T) {
 	}
 	if a1 == a2 {
 		t.Error("different links shared an album")
+	}
+	if b2 := ps.source(cfg.Frames["b"].Photos[2], "frames.b.photos[2]"); b2 == b1 {
+		t.Error("old- and new-style links with one token shared an album")
 	}
 	got := b1.String()
 	if !strings.Contains(got, "frames.a.photos[2]") || strings.Contains(got, "ALBUM1") {

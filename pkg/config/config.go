@@ -49,7 +49,12 @@ type Config struct {
 // DefaultPhotoCacheMaxMB is the photo cache size when none is configured.
 const DefaultPhotoCacheMaxMB = 500
 
-const iCloudPrefix = "https://www.icloud.com/sharedalbum/#"
+// The two styles of public iCloud shared-album link. Albums shared before
+// late 2026 have the first; newer ones the second, served by another API.
+const (
+	iCloudPrefix       = "https://www.icloud.com/sharedalbum/#"
+	iCloudSharedPrefix = "https://photos.icloud.com/shared/album/"
+)
 
 var iCloudToken = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
@@ -59,11 +64,17 @@ type PhotoSource struct {
 	Directory string `yaml:"directory"`
 	ICloud    Secret `yaml:"icloud"`
 
-	token string // set by validation
+	token  string // set by validation
+	shared bool   // set by validation: the link is the newer style
 }
 
-// ICloudToken is the part of the iCloud link after "#". It is a secret.
+// ICloudToken is the album's token in the iCloud link: the part after "#",
+// or the last path element of a newer-style link. It is a secret.
 func (p PhotoSource) ICloudToken() string { return p.token }
+
+// ICloudShared reports whether the iCloud link is the newer style
+// (https://photos.icloud.com/shared/album/<token>).
+func (p PhotoSource) ICloudShared() bool { return p.shared }
 
 func (p *PhotoSource) validate() error {
 	switch {
@@ -76,13 +87,18 @@ func (p *PhotoSource) validate() error {
 	}
 	// Never put the link or its token in an error: it is a secret.
 	tok, ok := strings.CutPrefix(p.ICloud.Value, iCloudPrefix)
+	shared := false
 	if !ok {
-		return fmt.Errorf("icloud must be a public shared-album link starting %s", iCloudPrefix)
+		tok, ok = strings.CutPrefix(p.ICloud.Value, iCloudSharedPrefix)
+		tok, shared = strings.TrimSuffix(tok, "/"), true
+	}
+	if !ok {
+		return fmt.Errorf("icloud must be a public shared-album link starting %s or %s", iCloudPrefix, iCloudSharedPrefix)
 	}
 	if !iCloudToken.MatchString(tok) {
-		return errors.New("icloud link has a malformed album token after #")
+		return errors.New("icloud link has a malformed album token")
 	}
-	p.token = tok
+	p.token, p.shared = tok, shared
 	return nil
 }
 

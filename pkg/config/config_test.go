@@ -76,6 +76,29 @@ func TestLoadDefaults(t *testing.T) {
 	if got := ph[2].ICloudToken(); got != "B0aGWZuqDGy2Jn" {
 		t.Errorf("ICloudToken = %q", got)
 	}
+	if ph[2].ICloudShared() {
+		t.Error("old-style link reported as new style")
+	}
+}
+
+func TestICloudNewStyleLink(t *testing.T) {
+	for _, link := range []string{
+		"https://photos.icloud.com/shared/album/C0aNewStyleTok",
+		"https://photos.icloud.com/shared/album/C0aNewStyleTok/",
+	} {
+		body := strings.Replace(good, "https://www.icloud.com/sharedalbum/#B0aGWZuqDGy2Jn", link, 1)
+		c, err := Load(write(t, body), "")
+		if err != nil {
+			t.Fatalf("%s: %v", link, err)
+		}
+		ph := c.Frames["den"].Photos[2]
+		if got := ph.ICloudToken(); got != "C0aNewStyleTok" {
+			t.Errorf("%s: ICloudToken = %q", link, got)
+		}
+		if !ph.ICloudShared() {
+			t.Errorf("%s: not reported as new style", link)
+		}
+	}
 }
 
 func TestLoadErrors(t *testing.T) {
@@ -90,6 +113,8 @@ func TestLoadErrors(t *testing.T) {
 		{"icloud host", "www.icloud.com", "example.com", "photos[2]"},
 		{"icloud no hash", "sharedalbum/#B0aGWZuqDGy2Jn", "sharedalbum/B0aGWZuqDGy2Jn", "photos[2]"},
 		{"icloud bad token", "B0aGWZuqDGy2Jn", "B0aGW/ZuqDGy2Jn", "photos[2]"},
+		{"icloud new style bad token", "www.icloud.com/sharedalbum/#B0aGWZuqDGy2Jn", "photos.icloud.com/shared/album/B0aGW/ZuqDGy2Jn", "photos[2]"},
+		{"icloud new style empty token", "www.icloud.com/sharedalbum/#B0aGWZuqDGy2Jn", "photos.icloud.com/shared/album/", "photos[2]"},
 		{"no timezone", "timezone: America/New_York", "", "timezone"},
 		{"bad timezone", "timezone: America/New_York", "timezone: Mars/Olympus", "timezone"},
 		{"too many rules", `photo_schedule: ["0 * *"]`, `photo_schedule: ["0 * *","1 * *","2 * *","3 * *","4 * *","5 * *","6 * *"]`, "photo_schedule"},

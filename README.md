@@ -137,10 +137,12 @@ one doesn't restart anything.
   exactly one of:
   - `directory`: a folder of JPEG and PNG files, subfolders included. HEIC is
     not supported; convert when syncing.
-  - `icloud`: a public iCloud shared-album link
-    (`https://www.icloud.com/sharedalbum/#<token>`). Treat it as a secret,
+  - `icloud`: a public iCloud shared-album link, either the older style
+    (`https://www.icloud.com/sharedalbum/#<token>`) or the newer
+    (`https://photos.icloud.com/shared/album/<token>`). Treat it as a secret,
     like the calendar URLs. iPhone HEIC photos in an iCloud album arrive as
-    JPEG.
+    JPEG; a newer-style album's photos come at 2048 pixels on the long side
+    (Apple's medium size), and a HEIC photo without that size is skipped.
 
   Upgrading: `photos` used to be a single path and is now a list, so
   `photos: /path` becomes `photos:` followed by `- directory: /path`. Every

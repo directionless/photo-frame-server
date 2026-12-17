@@ -3,7 +3,8 @@ package photos
 // This file talks to Apple's shared-album API: unofficial and undocumented,
 // it is what the iCloud album web page uses. The design spec
 // (docs/superpowers/specs/2026-11-30-photo-sources-design.md) records what it
-// was seen to do. All of the Apple-specific code is here.
+// was seen to do. Newer-style album links use another API, in
+// icloud_shared.go; the rest of the Apple-specific code is here.
 
 import (
 	"bytes"
@@ -62,20 +63,22 @@ var (
 // appleHost is what a 330 may name as the album's host.
 var appleHost = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]+)?$`)
 
-// ICloudAlbum is a public iCloud shared album. It is a Source and safe for
-// concurrent use. Its token is a secret: it is never logged nor put in an
-// error.
+// ICloudAlbum is a public iCloud shared album, reached through either style
+// of link. It is a Source and safe for concurrent use. Its token is a secret:
+// it is never logged nor put in an error.
 type ICloudAlbum struct {
 	token  string // secret
 	label  string // where the album is configured
 	client *http.Client
+	shared bool // a newer-style link, read through CloudKit
 
 	baseURL string           // for tests
 	now     func() time.Time // for tests
 
 	mu      sync.Mutex
-	name    string // the album's title, once listed
-	host    string // the album's host, learnt from a 330; "" for baseURL
+	name    string     // the album's title, once listed
+	host    string     // the album's host, learnt from a 330; "" for baseURL
+	ck      *ckSession // the resolved newer-style album; nil until resolved
 	photos  []Photo
 	ok      bool          // listed successfully at least once
 	fetched time.Time     // last successful refresh
@@ -217,6 +220,9 @@ func (n *flexUint) UnmarshalJSON(b []byte) error {
 // derivatives are skipped; each photo's fingerprint is its largest
 // derivative's checksum, a hash of that file's content.
 func (a *ICloudAlbum) fetchList(ctx context.Context) (string, []Photo, error) {
+	if a.shared {
+		return a.ckFetchList(ctx)
+	}
 	var ws webstream
 	if err := a.post(ctx, "webstream", []byte(`{"streamCtag":null}`), &ws); err != nil {
 		return "", nil, err
@@ -266,6 +272,9 @@ type webasseturls struct {
 func (a *ICloudAlbum) Open(ctx context.Context, p Photo) (io.ReadCloser, error) {
 	ctx, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
+	if a.shared {
+		return a.ckOpen(ctx, p)
+	}
 	checksum, ok := strings.CutPrefix(p.Fingerprint, "icloud:")
 	if !ok {
 		return nil, errors.New("not a photo from an iCloud album")
