@@ -57,11 +57,13 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 			metrics.Battery(name, pct, pct < LowBatteryPercent)
 		}
 		metrics.Activity(metrics.Serve)
+		prev := mode.DecodeETag(r.Header.Get("If-None-Match"))
 		if slog.Default().Enabled(r.Context(), slog.LevelDebug) {
-			slog.Debug("frame state", "frame", name, "prev", mode.DecodeETag(r.Header.Get("If-None-Match")),
+			slog.Debug("frame state", "frame", name, "prev", prev,
 				"next", mode.DecodeETag(resp.ETag), "config_payload", resp.ConfigPayload)
 		}
-		slog.Info("frame fetch", "frame", name, "wake", wake, "screen", resp.Screen,
+		// from is what the frame showed when it woke, to what it shows now.
+		slog.Info("frame fetch", "frame", name, "wake", wake, "from", fromScreen(prev), "to", resp.Screen,
 			"status", resp.Status, "push", resp.ConfigPayload != "", "next_wake", resp.NextWake)
 		if resp.Status == http.StatusNotModified {
 			w.WriteHeader(http.StatusNotModified)
@@ -75,6 +77,15 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		w.Write(resp.Output.Body)
 	})
 	return mux
+}
+
+// fromScreen names the screen the frame showed before this fetch, from its
+// ETag: "none" when it sent none, or one this server can't read.
+func fromScreen(prev mode.State) string {
+	if !prev.Valid {
+		return "none"
+	}
+	return prev.Mode.String()
 }
 
 // checkSize logs once per frame if the frame reports a panel size that is not

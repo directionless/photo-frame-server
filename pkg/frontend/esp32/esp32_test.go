@@ -316,6 +316,45 @@ func TestHandlerDebugLogsState(t *testing.T) {
 	}
 }
 
+func TestHandlerLogsTransition(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	f, _ := testFrame(t)
+	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
+	get := func(trigger, etag string) string {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/frame/den", nil)
+		req.Header.Set("Authorization", "Bearer sekrit")
+		req.Header.Set("X-Rotation-Trigger", trigger)
+		req.Header.Set("If-None-Match", etag)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Header().Get("ETag")
+	}
+	get("rotate_button", get("schedule", ""))
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	var fetches []string
+	for _, l := range lines {
+		if strings.Contains(l, `msg="frame fetch"`) {
+			fetches = append(fetches, l)
+		}
+	}
+	want := []string{"wake=timer from=none to=photo", "wake=button from=photo to=today"}
+	if len(fetches) != len(want) {
+		t.Fatalf("frame fetch lines = %q, want %d", fetches, len(want))
+	}
+	for i, w := range want {
+		if !strings.Contains(fetches[i], w) {
+			t.Errorf("fetch %d: %q lacks %q", i, fetches[i], w)
+		}
+	}
+	if strings.Contains(buf.String(), "screen=") {
+		t.Errorf("log still has screen=:\n%s", buf.String())
+	}
+}
+
 func TestSlotViaServe(t *testing.T) {
 	f, _ := testFrame(t)
 	f.Want.Slots = []mode.Slot{{
