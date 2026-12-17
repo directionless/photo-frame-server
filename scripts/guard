@@ -18,6 +18,22 @@ if git grep --cached -nE 'calendar\.google\.com/calendar/ical/[^/[:space:]"]+/pr
 	fail=1
 fi
 
+# iCloud shared-album links, either style. Real tokens are 15 or more
+# characters; the tests' fakes are shorter, and docs write <token> or "...".
+if git grep --cached -nE 'icloud\.com/(sharedalbum/#|shared/album/)[A-Za-z0-9_-]{15,}' -- . "$self" |
+	grep -v 'replace-me'; then
+	echo "guard: iCloud album link above; real ones are secrets and belong in the secrets dir or config.yaml (gitignored)" >&2
+	fail=1
+fi
+
+# iCloud published-calendar URLs: the path after /published/<n>/ is the
+# secret, and real ones are long; the tests' fakes are short.
+if git grep --cached -nE 'caldav\.icloud\.com/published/[0-9]+/[A-Za-z0-9_-]{20,}' -- . "$self" |
+	grep -v 'replace-me'; then
+	echo "guard: iCloud calendar URL above; real ones belong in the secrets dir or config.yaml (gitignored)" >&2
+	fail=1
+fi
+
 # Home directory paths: local paths belong in config.yaml, not tracked files.
 if git grep --cached -nE '/(Users|home)/[A-Za-z]' -- . "$self"; then
 	echo "guard: home directory path above; local paths belong in config.yaml (gitignored)" >&2
