@@ -342,6 +342,11 @@ func TestHandlerLogsTransition(t *testing.T) {
 		}
 	}
 	want := []string{"wake=timer from=none to=photo", "wake=button from=photo to=today"}
+	for i, l := range fetches {
+		if !strings.Contains(l, " took=") {
+			t.Errorf("fetch %d: %q lacks took=", i, l)
+		}
+	}
 	if len(fetches) != len(want) {
 		t.Fatalf("frame fetch lines = %q, want %d", fetches, len(want))
 	}

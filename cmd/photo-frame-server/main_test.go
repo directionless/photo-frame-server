@@ -60,7 +60,7 @@ func server(t *testing.T, emulator bool) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux, err := newMux(cfg, http.DefaultClient)
+	mux, _, err := newMux(cfg, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestDebugLogging(t *testing.T) {
 	for _, debug := range []bool{false, true} {
 		var buf bytes.Buffer
 		logger := newLogger(&buf, debug)
-		h, err := handler(cfg, http.DefaultClient, logger, debug)
+		h, _, err := handler(cfg, http.DefaultClient, logger, debug)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -320,7 +320,7 @@ func TestPhotoSourcesICloudShared(t *testing.T) {
 }
 
 func TestMuxICloudSources(t *testing.T) {
-	if _, err := newMux(iCloudConfig(t), http.DefaultClient); err != nil {
+	if _, _, err := newMux(iCloudConfig(t), http.DefaultClient); err != nil {
 		t.Fatalf("icloud entries rejected: %v", err)
 	}
 }
@@ -365,7 +365,7 @@ func TestPhotoCacheUnusable(t *testing.T) {
 	if l := logs.String(); !strings.Contains(l, "level=WARN") || !strings.Contains(l, "photo cache") {
 		t.Errorf("no warning logged:\n%s", l)
 	}
-	mux, err := newMux(cfg, http.DefaultClient)
+	mux, _, err := newMux(cfg, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

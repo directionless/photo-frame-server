@@ -84,10 +84,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	logger := newLogger(stderr, *debug)
 	slog.SetDefault(logger)
-	h, err := handler(cfg, &http.Client{Timeout: 30 * time.Second}, logger, *debug)
+	h, frames, err := handler(cfg, &http.Client{Timeout: 30 * time.Second}, logger, *debug)
 	if err != nil {
 		slog.Error("setup failed", "err", err)
 		return 1
+	}
+	// List iCloud albums now, so the first wake after a restart finds a
+	// listing rather than waiting on Apple. Albums shared by frames list once.
+	for _, f := range frames {
+		f.Photos.Warm()
 	}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
@@ -178,14 +183,14 @@ func newLogger(w io.Writer, debug bool) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: level}))
 }
 
-// handler is the server's whole HTTP handler; with debug, every request is
-// logged in full.
-func handler(cfg *config.Config, client *http.Client, logger *slog.Logger, debug bool) (http.Handler, error) {
-	mux, err := newMux(cfg, client)
+// handler is the server's whole HTTP handler, and the frames it serves; with
+// debug, every request is logged in full.
+func handler(cfg *config.Config, client *http.Client, logger *slog.Logger, debug bool) (http.Handler, map[string]*screens.Frame, error) {
+	mux, frames, err := newMux(cfg, client)
 	if err != nil || !debug {
-		return mux, err
+		return mux, frames, err
 	}
-	return debuglog.Wrap(mux, logger), nil
+	return debuglog.Wrap(mux, logger), frames, nil
 }
 
 // photoSources makes one photos.Source per distinct config entry (type and
@@ -295,11 +300,12 @@ func newFrames(cfg *config.Config, client *http.Client) (map[string]*screens.Fra
 	return frames, tokens, nil
 }
 
-// newMux builds the HTTP routes for a loaded config.
-func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
+// newMux builds the HTTP routes for a loaded config, and returns the frames
+// they serve.
+func newMux(cfg *config.Config, client *http.Client) (http.Handler, map[string]*screens.Frame, error) {
 	frames, tokens, err := newFrames(cfg, client)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	mux := http.NewServeMux()
@@ -313,5 +319,5 @@ func newMux(cfg *config.Config, client *http.Client) (http.Handler, error) {
 		_, _ = io.WriteString(w, "ok\n") // a probe that hung up: nothing to do
 	})
 	mux.Handle("GET /metrics", promhttp.Handler())
-	return mux, nil
+	return mux, frames, nil
 }

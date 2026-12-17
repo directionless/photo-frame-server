@@ -76,7 +76,9 @@ func (f *Frame) prefetchPhoto(p photos.Screen, size image.Point) {
 		if stage := errorStage(err); stage != "" {
 			metrics.PhotoErrors.WithLabelValues(f.Name, stage).Inc()
 		}
-		slog.Debug("prefetch failed", "frame", f.Name, "photos", screenNames(p), "err", err)
+		// Warn: the frame's next wake will try this photo again, and may fail
+		// the same way.
+		slog.Warn("prefetch failed", "frame", f.Name, "photos", screenNames(p), "err", err)
 		return
 	}
 	// Kept even when it came from the disk cache, so the next wake doesn't

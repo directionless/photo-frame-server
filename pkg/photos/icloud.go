@@ -56,6 +56,11 @@ const (
 var (
 	// albumWait is how long List waits for a refresh of an old listing.
 	albumWait = 5 * time.Second
+	// albumFirstWait is how long List waits when there is no listing at
+	// all, as after a restart: a "No photos" screen lasts until the frame's
+	// next wake, so it waits longer, leaving the rest of the frame's photo
+	// budget for a download.
+	albumFirstWait = 10 * time.Second
 	// maxPhotoBytes caps one download.
 	maxPhotoBytes int64 = 50 << 20
 )
@@ -110,9 +115,9 @@ func (a *ICloudAlbum) stringLocked() string {
 
 // List returns the album's photos, sorted by name. A listing under
 // albumFresh old is returned as is; an older one is returned at once while it
-// refreshes in the background. Past albumOld (or with no listing yet), List
-// waits up to albumWait for the refresh, then returns what it has while the
-// refresh carries on. A failed refresh keeps the last good listing and isn't
+// refreshes in the background. Past albumOld, List waits up to albumWait for
+// the refresh (with no listing yet, albumFirstWait), then returns what it has
+// while the refresh carries on. A failed refresh keeps the last good listing and isn't
 // retried for albumRetry. Refreshes are not tied to ctx: a frame that hangs
 // up must not count as an album failure.
 func (a *ICloudAlbum) List(ctx context.Context) ([]Photo, error) {
@@ -123,26 +128,49 @@ func (a *ICloudAlbum) List(ctx context.Context) ([]Photo, error) {
 		defer a.mu.Unlock()
 		return a.photos, nil
 	}
-	if a.done == nil && (a.tried.IsZero() || now.Sub(a.tried) >= albumRetry) {
-		a.tried = now
-		a.done = make(chan struct{})
-		go a.refresh(a.done) //nolint:gosec // refreshes outlive the request on purpose: see above
-	}
+	a.startRefreshLocked(now)
 	done := a.done
 	if done == nil || (a.ok && age < albumOld) {
 		defer a.mu.Unlock()
 		return a.result()
 	}
+	wait := albumWait
+	if !a.ok {
+		wait = albumFirstWait
+	}
 	a.mu.Unlock()
 
 	select {
 	case <-done:
-	case <-time.After(albumWait):
+	case <-time.After(wait):
 	case <-ctx.Done():
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.result()
+}
+
+// Warm starts listing the album in the background, unless its listing is
+// fresh or a refresh is running or failed recently. It doesn't wait. Called
+// at startup, so the first frame to wake finds a listing.
+func (a *ICloudAlbum) Warm() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	if a.ok && now.Sub(a.fetched) < albumFresh {
+		return
+	}
+	a.startRefreshLocked(now)
+}
+
+// startRefreshLocked starts a background refresh, unless one is running or
+// the last started under albumRetry ago. The caller holds a.mu.
+func (a *ICloudAlbum) startRefreshLocked(now time.Time) {
+	if a.done == nil && (a.tried.IsZero() || now.Sub(a.tried) >= albumRetry) {
+		a.tried = now
+		a.done = make(chan struct{})
+		go a.refresh(a.done) // not tied to any request: see List
+	}
 }
 
 // result is what List returns; the caller holds a.mu.
@@ -161,22 +189,25 @@ func (a *ICloudAlbum) result() ([]Photo, error) {
 func (a *ICloudAlbum) refresh(done chan struct{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), albumFetchTimeout)
 	defer cancel()
+	start := time.Now()
 	name, photos, err := a.fetchList(ctx)
 	a.mu.Lock()
-	a.apply(name, photos, err)
+	a.apply(name, photos, err, time.Since(start))
 	a.done = nil
 	a.mu.Unlock()
 	close(done)
 }
 
-// apply records a refresh's result; the caller holds a.mu.
-func (a *ICloudAlbum) apply(name string, photos []Photo, err error) {
+// apply records a refresh's result, which took took; the caller holds a.mu.
+func (a *ICloudAlbum) apply(name string, photos []Photo, err error, took time.Duration) {
+	took = took.Round(time.Millisecond)
 	if err != nil {
 		a.lastErr = err
-		slog.Warn("iCloud album refresh failed", "album", a.stringLocked(), "err", err, "have_stale", a.ok)
+		slog.Warn("iCloud album refresh failed", "album", a.stringLocked(), "err", err, "have_stale", a.ok, "took", took)
 		return
 	}
 	a.name, a.photos, a.fetched, a.ok, a.lastErr = name, photos, a.now(), true, nil
+	slog.Info("iCloud album listed", "album", a.stringLocked(), "photos", len(photos), "took", took)
 	metrics.Activity(metrics.PhotoList)
 }
 

@@ -40,6 +40,7 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 			http.Error(w, "bad or missing access token", http.StatusUnauthorized)
 			return
 		}
+		start := time.Now()
 		checkSize(r, f, &warned)
 		wake := WakeFromHeader(r.Header)
 		resp := s.Serve(r.Context(), f, Request{
@@ -64,7 +65,8 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		}
 		// from is what the frame showed when it woke, to what it shows now.
 		slog.Info("frame fetch", "frame", name, "wake", wake, "from", fromScreen(prev), "to", resp.Screen,
-			"status", resp.Status, "push", resp.ConfigPayload != "", "next_wake", resp.NextWake)
+			"status", resp.Status, "push", resp.ConfigPayload != "", "next_wake", resp.NextWake,
+			"took", time.Since(start).Round(time.Millisecond))
 		if resp.Status == http.StatusNotModified {
 			w.WriteHeader(http.StatusNotModified)
 			return

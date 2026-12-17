@@ -619,3 +619,52 @@ func TestICloudDownloadErrorHidesLink(t *testing.T) {
 		t.Errorf("error quotes the download link: %s", msg)
 	}
 }
+
+func TestICloudWarm(t *testing.T) {
+	at := newAlbumTest(t)
+	at.album.Warm() // starts listing without waiting
+	at.waitIdle()
+	if n := at.apple.count("real webstream"); n != 1 {
+		t.Fatalf("listings after Warm = %d, want 1", n)
+	}
+	if !strings.Contains(at.logs.String(), `msg="iCloud album listed"`) || !strings.Contains(at.logs.String(), "photos=2 took=") {
+		t.Errorf("no listing line with photos and took:\n%s", at.logs.String())
+	}
+	// Fresh: neither Warm nor List asks Apple again.
+	at.album.Warm()
+	at.waitIdle()
+	if got := at.mustList(); !slices.Equal(got, []string{guid1, guid2}) {
+		t.Errorf("List = %q", got)
+	}
+	if n := at.apple.count("real webstream"); n != 1 {
+		t.Errorf("listings = %d, want still 1", n)
+	}
+	// Stale: Warm refreshes.
+	at.clock.add(albumFresh)
+	at.album.Warm()
+	at.waitIdle()
+	if n := at.apple.count("real webstream"); n != 2 {
+		t.Errorf("listings after a stale Warm = %d, want 2", n)
+	}
+}
+
+// TestICloudFirstListWaitsLonger: with no listing at all, List waits past
+// albumWait (up to albumFirstWait) rather than answering with nothing.
+func TestICloudFirstListWaitsLonger(t *testing.T) {
+	oldWait, oldFirst := albumWait, albumFirstWait
+	albumWait, albumFirstWait = 10*time.Millisecond, 10*time.Second
+	t.Cleanup(func() { albumWait, albumFirstWait = oldWait, oldFirst })
+
+	at := newAlbumTest(t)
+	at.apple.hold()
+	go func() {
+		for at.apple.count("real webstream") == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(100 * time.Millisecond) // well past albumWait
+		at.apple.release()
+	}()
+	if got := at.mustList(); !slices.Equal(got, []string{guid1, guid2}) {
+		t.Errorf("List = %q, want both photos", got)
+	}
+}

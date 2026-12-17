@@ -116,6 +116,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 			continue
 		}
 		st.Pos = s.Pos
+		slog.Info("photo screen", "frame", f.Name, "photos", screenNames(s), "pos", s.Pos, "cache", string(res), "tries", i+1)
 		f.startPrefetch(list, st.Seed, s.Pos+1, size, f.Misfit)
 		if lowBattery {
 			if barred, err := withBatteryBar(out); err != nil {
@@ -131,8 +132,14 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 		slog.Warn("photo time budget spent", "frame", f.Name, "budget", photoBudget)
 	}
 	if len(screens) == 0 && len(list) > 0 {
+		slog.Warn("no photos screen", "frame", f.Name, "reason", "all photos the wrong orientation", "listed", len(list))
 		return messageOutput(f, size, "No photos", "All photos skipped: wrong orientation for this frame", lowBattery), st
 	}
+	reason := "none listed"
+	if len(screens) > 0 {
+		reason = "every screen tried failed"
+	}
+	slog.Warn("no photos screen", "frame", f.Name, "reason", reason, "listed", len(list), "tried", len(screens), "budget_spent", ctx.Err() != nil)
 	return messageOutput(f, size, "No photos", f.Photos.String(), lowBattery), st
 }
 
