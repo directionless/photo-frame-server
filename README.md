@@ -267,8 +267,12 @@ and `background_*` is work no frame waits on.
   The stages don't overlap; a screen found ready has no fetch or draw.
 - `photo_frame_server_background_prefetch_seconds{frame,stage}`: preparing
   the next screens, `fetch` and `draw`.
-- `photo_frame_server_background_album_list_seconds`: listing an iCloud
-  album.
+- `photo_frame_server_background_album_list_seconds{album,api,result}`:
+  listing an iCloud album. `album` is where it's configured (such as
+  `frames.living-room.photos[1]`; an album shared by frames takes the first
+  frame's, in name order), never its link; `api` is `sharedstreams` for an
+  older-style link or `cloudkit` for a newer one; `result` is `ok` or
+  `error`.
 
 The disk cache reports `photo_frame_server_photo_cache_bytes`, `_entries`,
 `_max_bytes` and `_evictions_total`; `photo_frame_server_photo_cache_total`

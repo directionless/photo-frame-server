@@ -130,14 +130,23 @@ var BackgroundPrefetchSeconds = prometheus.NewHistogramVec(prometheus.HistogramO
 	Buckets: timingBuckets,
 }, []string{"frame", "stage"})
 
-// BackgroundAlbumListSeconds is how long listing an iCloud album took,
-// successful or not. Listings always run in the background; a request that
-// waits on one counts the wait as its list stage.
-var BackgroundAlbumListSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+// Album APIs, for BackgroundAlbumListSeconds: older-style links are read
+// through Apple's sharedstreams service, newer-style ones through CloudKit.
+const (
+	AlbumAPISharedStreams = "sharedstreams"
+	AlbumAPICloudKit      = "cloudkit"
+)
+
+// BackgroundAlbumListSeconds is how long listing an iCloud album took, by
+// album, api and result (ok or error). album is where the album is
+// configured (e.g. "frames.living-room.photos[1]"), never its link, which is
+// a secret. Listings always run in the background; a request that waits on
+// one counts the wait as its list stage.
+var BackgroundAlbumListSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 	Name:    "photo_frame_server_background_album_list_seconds",
-	Help:    "Time to list an iCloud album in the background, successful or not.",
+	Help:    "Time to list an iCloud album in the background, by album (where it is configured), api (sharedstreams or cloudkit) and result (ok or error).",
 	Buckets: timingBuckets,
-})
+}, []string{"album", "api", "result"})
 
 // HTTPRequestDuration is how long each HTTP request took, by the route
 // pattern that matched ("none" if none did), method and status code: the

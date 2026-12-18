@@ -208,7 +208,14 @@ func (a *ICloudAlbum) refresh(done chan struct{}) {
 
 // apply records a refresh's result, which took took; the caller holds a.mu.
 func (a *ICloudAlbum) apply(name string, photos []Photo, err error, took time.Duration) {
-	metrics.BackgroundAlbumListSeconds.Observe(took.Seconds())
+	api, result := metrics.AlbumAPISharedStreams, "ok"
+	if a.shared {
+		api = metrics.AlbumAPICloudKit
+	}
+	if err != nil {
+		result = "error"
+	}
+	metrics.BackgroundAlbumListSeconds.WithLabelValues(a.label, api, result).Observe(took.Seconds())
 	took = took.Round(time.Millisecond)
 	if err != nil {
 		a.lastErr = err

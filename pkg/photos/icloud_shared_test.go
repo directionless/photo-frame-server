@@ -381,3 +381,21 @@ func TestICloudSharedBadPartition(t *testing.T) {
 		}
 	}
 }
+
+func TestICloudSharedListMetric(t *testing.T) {
+	ct := newCKTest(t)
+	ok, failed := albumListCount("frames.test.photos[0]", "cloudkit", "ok"), albumListCount("frames.test.photos[0]", "cloudkit", "error")
+	if _, err := ct.album.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ct.clock.add(2 * time.Hour)
+	ct.ck.set(func(f *fakeCloudKit) { f.resolved = "NOT_FOUND" })
+	ct.album.ck = nil // resolve again, and fail
+	ct.album.Warm(context.Background())
+	if d := albumListCount("frames.test.photos[0]", "cloudkit", "ok") - ok; d != 1 {
+		t.Errorf("ok listings rose by %d, want 1", d)
+	}
+	if d := albumListCount("frames.test.photos[0]", "cloudkit", "error") - failed; d != 1 {
+		t.Errorf("failed listings rose by %d, want 1", d)
+	}
+}

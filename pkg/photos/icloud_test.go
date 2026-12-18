@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/directionless/photo-frame-server/pkg/metrics"
 )
 
 // testToken stands in for an album's secret token. No log line or error may
@@ -676,5 +678,21 @@ func TestICloudFirstListWaitsLonger(t *testing.T) {
 	}()
 	if got := at.mustList(); !slices.Equal(got, []string{guid1, guid2}) {
 		t.Errorf("List = %q, want both photos", got)
+	}
+}
+
+// albumListCount is how many listings of album through api with result the
+// album timing metric holds.
+func albumListCount(album, api, result string) uint64 {
+	return metrics.HistogramCount("photo_frame_server_background_album_list_seconds",
+		map[string]string{"album": album, "api": api, "result": result})
+}
+
+func TestICloudListMetric(t *testing.T) {
+	at := newAlbumTest(t)
+	before := albumListCount("frames.test.photos[2]", "sharedstreams", "ok")
+	at.mustList()
+	if d := albumListCount("frames.test.photos[2]", "sharedstreams", "ok") - before; d != 1 {
+		t.Errorf("ok listings rose by %d, want 1", d)
 	}
 }
