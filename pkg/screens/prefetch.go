@@ -11,17 +11,34 @@ import (
 	"github.com/directionless/photo-frame-server/pkg/photos"
 )
 
-// prefetchLimit bounds one prefetch. No frame is waiting on it, so it is
-// longer than photoBudget. A var so tests can shrink it.
+// prefetchLimit bounds one prefetched screen. No frame is waiting on it, so
+// it is longer than photoBudget. A var so tests can shrink it.
 var prefetchLimit = 60 * time.Second
 
-// prefetchSlot holds a frame's prefetched screen: one finished image, keyed
-// like the disk cache, and whether a prefetch is running.
+// prefetchAhead is how many screens past the one just shown are prepared,
+// when the frame has a disk cache: the first is kept in the frame's slot,
+// the rest only in the cache. Two keeps a frame woken quickly (a button
+// press, or the emulator) a screen ahead. Without a disk cache only the
+// first is prepared, since there would be nowhere to keep the rest.
+const prefetchAhead = 2
+
+// prefetchSlot holds a frame's prefetched screen (one finished image, keyed
+// like the disk cache) and the state of its prefetch worker.
 type prefetchSlot struct {
 	mu   sync.Mutex
 	key  string
 	out  Output
-	done chan struct{} // non-nil while a prefetch runs; closed when it ends
+	done chan struct{} // non-nil while the worker runs; closed when it ends
+
+	running  string        // key of the screen being prepared now; "" if none
+	finished chan struct{} // closed when that screen is ready or has failed
+	pending  *prefetchJob  // asked for while the worker was busy; the latest wins
+}
+
+// prefetchJob is the screens one prefetch prepares, nearest first.
+type prefetchJob struct {
+	screens []photos.Screen
+	size    image.Point
 }
 
 // get returns the slot's image if it holds key (an empty slot holds none).
@@ -34,43 +51,91 @@ func (s *prefetchSlot) get(key string) (Output, bool) {
 	return s.out, true
 }
 
-// startPrefetch prepares the screen the frame's next timer wake will show (the
-// first at or after pos in list with seed) in the background, unless a
-// prefetch is already running. It never waits on the work.
+// wait blocks while the screen with key is being prefetched, until it is
+// ready (or failed) or ctx is done. It returns at once if key isn't the
+// screen being prepared.
+func (s *prefetchSlot) wait(ctx context.Context, key string) {
+	s.mu.Lock()
+	ch := s.finished
+	busy := s.running == key
+	s.mu.Unlock()
+	if !busy {
+		return
+	}
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	}
+}
+
+// startPrefetch prepares the screens the frame's next timer wakes will show
+// (from the first at or after pos in list with seed) in the background. If a
+// prefetch is running, this one runs after it, replacing any other waiting.
+// It never waits on the work.
 func (f *Frame) startPrefetch(list []photos.Photo, seed, pos uint32, size image.Point, m photos.Misfit) {
-	next := photos.Screens(list, seed, pos, size, m, 1)
+	ahead := 1
+	if f.Cache != nil {
+		ahead = prefetchAhead
+	}
+	next := photos.Screens(list, seed, pos, size, m, ahead)
 	if len(next) == 0 {
 		return
 	}
-	p := next[0]
+	job := &prefetchJob{screens: next, size: size}
 	s := &f.prefetch
 	s.mu.Lock()
 	if s.done != nil {
+		s.pending = job
 		s.mu.Unlock()
 		return
 	}
 	done := make(chan struct{})
 	s.done = done
 	s.mu.Unlock()
-	go func() {
-		defer func() {
-			s.mu.Lock()
-			s.done = nil
-			s.mu.Unlock()
-			close(done)
-		}()
-		f.prefetchPhoto(p, size)
-	}()
+	go f.runPrefetch(job, done)
 }
 
-func (f *Frame) prefetchPhoto(p photos.Screen, size image.Point) {
+// runPrefetch prepares job's screens, then any job asked for meanwhile, and
+// closes done when there are none left.
+func (f *Frame) runPrefetch(job *prefetchJob, done chan struct{}) {
+	s := &f.prefetch
+	for job != nil {
+		for i, sc := range job.screens {
+			f.prefetchPhoto(sc, job.size, i == 0)
+		}
+		s.mu.Lock()
+		job, s.pending = s.pending, nil
+		if job == nil {
+			s.done = nil
+			close(done)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// prefetchPhoto prepares screen p at size, through the disk cache, and keeps
+// it in the frame's slot when keep is set.
+func (f *Frame) prefetchPhoto(p photos.Screen, size image.Point, keep bool) {
 	key := cacheKey(p, size, f.renderOptions())
 	if _, ok := f.prefetch.get(key); ok {
 		return
 	}
+	s := &f.prefetch
+	finished := make(chan struct{})
+	s.mu.Lock()
+	s.running, s.finished = key, finished
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.running, s.finished = "", nil
+		s.mu.Unlock()
+		close(finished)
+	}()
+
+	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), prefetchLimit)
 	defer cancel()
-	out, _, err := f.photoOutput(ctx, p, size)
+	out, res, tm, err := f.photoOutput(ctx, p, size)
 	if err != nil {
 		// A budget overrun means a frame waited too long, so isn't counted here.
 		if stage := errorStage(err); stage != "" {
@@ -78,15 +143,22 @@ func (f *Frame) prefetchPhoto(p photos.Screen, size image.Point) {
 		}
 		// Warn: the frame's next wake will try this photo again, and may fail
 		// the same way.
-		slog.Warn("prefetch failed", "frame", f.Name, "photos", screenNames(p), "err", err)
+		slog.Warn("prefetch failed", "frame", f.Name, "photos", screenNames(p), "pos", p.Pos, "err", err, "took", ms(time.Since(start)))
 		return
 	}
 	// Kept even when it came from the disk cache, so the next wake doesn't
 	// depend on the shared cache not evicting it.
-	s := &f.prefetch
-	s.mu.Lock()
-	s.key, s.out = key, out
-	s.mu.Unlock()
+	if keep {
+		s.mu.Lock()
+		s.key, s.out = key, out
+		s.mu.Unlock()
+	}
+	level := slog.LevelInfo
+	if res != cacheMiss {
+		level = slog.LevelDebug // nothing was done
+	}
+	slog.Log(context.Background(), level, "prefetched", "frame", f.Name, "photos", screenNames(p), "pos", p.Pos, "cache", string(res),
+		"took", ms(time.Since(start)), "fetch_took", ms(tm.fetch), "draw_took", ms(tm.draw))
 }
 
 // waitPrefetch blocks until no prefetch is running, for tests.

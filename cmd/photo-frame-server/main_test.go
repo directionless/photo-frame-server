@@ -23,6 +23,7 @@ import (
 	"github.com/directionless/photo-frame-server/pkg/config"
 	"github.com/directionless/photo-frame-server/pkg/metrics"
 	"github.com/directionless/photo-frame-server/pkg/photos"
+	"github.com/directionless/photo-frame-server/pkg/screens"
 )
 
 func writeConfig(t *testing.T, emulator bool, timezone string) string {
@@ -572,5 +573,33 @@ func TestReadyz(t *testing.T) {
 	ready.Store(true)
 	if c := get("/readyz"); c != http.StatusOK {
 		t.Errorf("/readyz when ready = %d, want 200", c)
+	}
+}
+
+// countWarm is a photo source with a Warm method that counts its calls.
+type countWarm struct{ n atomic.Int32 }
+
+func (*countWarm) String() string                               { return "warm" }
+func (*countWarm) List(context.Context) ([]photos.Photo, error) { return nil, nil }
+func (*countWarm) Open(context.Context, photos.Photo) (io.ReadCloser, error) {
+	return nil, os.ErrNotExist
+}
+func (c *countWarm) Warm(context.Context) { c.n.Add(1) }
+
+func TestKeepWarm(t *testing.T) {
+	src := &countWarm{}
+	frames := map[string]*screens.Frame{"f": {Name: "f", Photos: photos.NewPool(src)}}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		keepWarm(ctx, frames, 5*time.Millisecond)
+		close(done)
+	}()
+	waitUntil(t, "two warms", func() bool { return src.n.Load() >= 2 })
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("keepWarm didn't stop when its context ended")
 	}
 }

@@ -104,8 +104,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	go func() {
-		warmAll(ctx, frames, startupListLimit)
+		start := time.Now()
+		gaveUp := warmAll(ctx, frames, startupListLimit)
+		slog.Info("ready", "took", time.Since(start).Round(time.Millisecond), "gave_up_waiting", gaveUp)
 		ready.Store(true)
+		keepWarm(ctx, frames, albumKeepWarm)
 	}()
 	// Changed secrets are only acted on if they still make a valid config.
 	changed := watchSecrets(ctx, cfg, time.Minute, func() (*config.Config, error) {
@@ -159,12 +162,17 @@ func changedRefs(old, next map[string]string) []string {
 // listings before it reports ready, so a slow Apple can't hold up a rollout.
 const startupListLimit = 60 * time.Second
 
-// warmAll lists every frame's iCloud albums, so the first wake after a
-// restart finds a listing rather than waiting on Apple, and returns when
-// they have all finished, successfully or not, or after limit. Albums shared
-// by frames list once.
-func warmAll(ctx context.Context, frames map[string]*screens.Frame, limit time.Duration) {
-	start := time.Now()
+// albumKeepWarm is how often keepWarm lists albums again. An album listed
+// under an hour ago answers a wake at once (refreshing behind it if it is
+// over five minutes old); an older one makes the wake wait on Apple. A third
+// of that hour leaves room for a failed listing or two.
+const albumKeepWarm = 20 * time.Minute
+
+// warmAll lists every frame's iCloud albums that aren't fresh, so the first
+// wake after a restart finds a listing rather than waiting on Apple, and
+// returns when they have all finished, successfully or not, or after limit,
+// saying whether it gave up waiting. Albums shared by frames list once.
+func warmAll(ctx context.Context, frames map[string]*screens.Frame, limit time.Duration) (gaveUp bool) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -172,7 +180,23 @@ func warmAll(ctx context.Context, frames map[string]*screens.Frame, limit time.D
 		wg.Go(func() { f.Photos.Warm(ctx) })
 	}
 	wg.Wait()
-	slog.Info("ready", "took", time.Since(start).Round(time.Millisecond), "gave_up_waiting", ctx.Err() != nil)
+	return ctx.Err() != nil
+}
+
+// keepWarm lists the frames' albums again every interval until ctx is done,
+// so a frame that wakes rarely (hourly, say) never finds its album's listing
+// too old to use without waiting.
+func keepWarm(ctx context.Context, frames map[string]*screens.Frame, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			warmAll(ctx, frames, every)
+		}
+	}
 }
 
 // watchSecrets checks the config's referenced secrets every interval. When

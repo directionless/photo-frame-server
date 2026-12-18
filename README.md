@@ -146,6 +146,15 @@ doesn't refer to are never read, so adding one doesn't restart anything.
     like the calendar URLs. iPhone HEIC photos in an iCloud album arrive as
     JPEG; a newer-style album's photos come at 2048 pixels on the long side
     (Apple's medium size), and a HEIC photo without that size is skipped.
+    The server lists each album at startup and every 20 minutes after, so a
+    wake never waits on Apple for the listing.
+
+  After each photo, the server prepares the frame's next screen in the
+  background (and, with `photo_cache_dir` set, the one after it too), so the
+  next wake is answered at once. The log's `photo screen` and `prefetched`
+  lines say where each screen came from (`cache=`) and where the time went:
+  `list_took`, `fetch_took` (downloading) and `draw_took` (decoding,
+  resizing and encoding).
 
   Upgrading: `photos` used to be a single path and is now a list, so
   `photos: /path` becomes `photos:` followed by `- directory: /path`. Every

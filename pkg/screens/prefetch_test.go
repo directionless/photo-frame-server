@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/photos"
@@ -251,5 +252,96 @@ func TestPrefetchAfterPair(t *testing.T) {
 	f.waitPrefetch()
 	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 1 {
 		t.Errorf("hit_prefetch rose by %v, want 1", v)
+	}
+}
+
+func TestRequestWaitsForItsPrefetch(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
+	started, release := make(chan struct{}), make(chan struct{})
+	src.hook = func(n int) error {
+		if n == 2 { // the prefetch of position 1
+			close(started)
+			<-release
+		}
+		return nil
+	}
+	f := cachedFrame(t, src, nil)
+	hits := cacheCount(f.Name, "hit_prefetch")
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	<-started
+	st.Pos++
+	got := make(chan Output)
+	go func() {
+		out, _ := renderState(f, st) // asks for the screen being prefetched
+		got <- out
+	}()
+	time.Sleep(50 * time.Millisecond) // let the request reach the prefetch
+	close(release)
+	out := <-got
+	f.waitPrefetch()
+	if out.ContentType != "image/jpeg" {
+		t.Errorf("content type %q, want the photo", out.ContentType)
+	}
+	list, _ := photoListing(t, src)
+	want := photos.Pick(list, st.Seed, 1)[0].Name
+	n := 0
+	for _, name := range src.opens() {
+		if name == want {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("position 1 (%s) opened %d times (%v), want once", want, n, src.opens())
+	}
+	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 1 {
+		t.Errorf("hit_prefetch rose by %v, want 1", v)
+	}
+}
+
+func TestPrefetchQueuedWhileBusy(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg", "g.jpg", "h.jpg")
+	started, release := make(chan struct{}), make(chan struct{})
+	src.hook = func(n int) error {
+		if n == 2 { // the prefetch of position 1
+			close(started)
+			<-release
+		}
+		return nil
+	}
+	f := cachedFrame(t, src, nil)
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	<-started
+	st.Pos = 5 // a screen that isn't being prefetched, while one is
+	_, st = renderState(f, st)
+	close(release)
+	f.waitPrefetch()
+	list, _ := photoListing(t, src)
+	next := photos.Screens(list, st.Seed, st.Pos+1, landscape, photos.MisfitCrop, 1)[0]
+	if _, ok := f.prefetch.get(cacheKey(next, landscape, "")); !ok {
+		t.Errorf("slot doesn't hold %v, the screen after the second request", screenNames(next))
+	}
+}
+
+func TestPrefetchTwoAheadWithDiskCache(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg", "d.jpg")
+	cache := openCache(t, t.TempDir())
+	f := cachedFrame(t, src, cache)
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	f.waitPrefetch()
+	list, _ := photoListing(t, src)
+	next := photos.Screens(list, st.Seed, st.Pos+1, landscape, photos.MisfitCrop, prefetchAhead)
+	if len(next) != prefetchAhead {
+		t.Fatalf("%d screens ahead, want %d", len(next), prefetchAhead)
+	}
+	for _, sc := range next {
+		if _, _, ok := cache.Get(cacheKey(sc, landscape, "")); !ok {
+			t.Errorf("%v is not in the disk cache", screenNames(sc))
+		}
+	}
+	if _, ok := f.prefetch.get(cacheKey(next[0], landscape, "")); !ok {
+		t.Error("slot doesn't hold the next screen")
+	}
+	if n := len(src.opens()); n != 1+prefetchAhead {
+		t.Errorf("opens = %v, want the request and %d prefetches", src.opens(), prefetchAhead)
 	}
 }

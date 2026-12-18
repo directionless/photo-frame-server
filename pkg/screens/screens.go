@@ -90,9 +90,11 @@ var (
 )
 
 func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point, lowBattery bool) (Output, mode.State) {
+	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, photoBudget)
 	defer cancel()
 	list, h, failed := f.Photos.List(ctx)
+	listTook := time.Since(start)
 	if failed {
 		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageList).Inc()
 	}
@@ -105,7 +107,10 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 		if ctx.Err() != nil {
 			break
 		}
-		out, res, err := f.photoOutput(ctx, s, size)
+		// A screen being prefetched is finished there rather than started
+		// again here.
+		f.prefetch.wait(ctx, cacheKey(s, size, f.renderOptions()))
+		out, res, tm, err := f.photoOutput(ctx, s, size)
 		metrics.PhotoCache.WithLabelValues(f.Name, string(res)).Inc()
 		if err != nil {
 			// After the budget ran out, the failure is counted once below.
@@ -116,7 +121,8 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 			continue
 		}
 		st.Pos = s.Pos
-		slog.Info("photo screen", "frame", f.Name, "photos", screenNames(s), "pos", s.Pos, "cache", string(res), "tries", i+1)
+		slog.Info("photo screen", "frame", f.Name, "photos", screenNames(s), "pos", s.Pos, "cache", string(res), "tries", i+1,
+			"took", ms(time.Since(start)), "list_took", ms(listTook), "fetch_took", ms(tm.fetch), "draw_took", ms(tm.draw))
 		f.startPrefetch(list, st.Seed, s.Pos+1, size, f.Misfit)
 		if lowBattery {
 			if barred, err := withBatteryBar(out); err != nil {
@@ -139,7 +145,8 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 	if len(screens) > 0 {
 		reason = "every screen tried failed"
 	}
-	slog.Warn("no photos screen", "frame", f.Name, "reason", reason, "listed", len(list), "tried", len(screens), "budget_spent", ctx.Err() != nil)
+	slog.Warn("no photos screen", "frame", f.Name, "reason", reason, "listed", len(list), "tried", len(screens), "budget_spent", ctx.Err() != nil,
+		"took", ms(time.Since(start)), "list_took", ms(listTook))
 	return messageOutput(f, size, "No photos", f.Photos.String(), lowBattery), st
 }
 
@@ -253,43 +260,57 @@ func errorStage(err error) string {
 	return ""
 }
 
+// timing is where a screen's time went, for logs. Both are zero for a
+// screen found ready.
+type timing struct {
+	fetch time.Duration // opening its photos from their sources
+	draw  time.Duration // decoding, resizing, the chyron and encoding
+}
+
+// ms rounds d for logs.
+func ms(d time.Duration) time.Duration { return d.Round(time.Millisecond) }
+
 // photoOutput is screen s drawn at size, ready to send: from the frame's
 // prefetch slot or the disk cache, or opened, prepared and encoded, then
 // stored in the disk cache. It counts no metrics, so a request and a prefetch
-// can each count their own; the result says where the image came from, and
-// errorStage(err) at which stage it failed.
-func (f *Frame) photoOutput(ctx context.Context, s photos.Screen, size image.Point) (Output, cacheResult, error) {
+// can each count their own; the result says where the image came from and
+// where the time went, and errorStage(err) at which stage it failed.
+func (f *Frame) photoOutput(ctx context.Context, s photos.Screen, size image.Point) (Output, cacheResult, timing, error) {
+	var tm timing
 	key := cacheKey(s, size, f.renderOptions())
 	if out, ok := f.prefetch.get(key); ok {
-		return out, cacheHitPrefetch, nil
+		return out, cacheHitPrefetch, tm, nil
 	}
 	if f.Cache != nil {
 		if body, ct, ok := f.Cache.Get(key); ok {
-			return Output{Body: body, ContentType: ct, Content: hashOf(body)}, cacheHitDisk, nil
+			return Output{Body: body, ContentType: ct, Content: hashOf(body)}, cacheHitDisk, tm, nil
 		}
 	}
 	res := cacheMiss // the slot lookup always runs, so finding nothing is a miss
-	img, err := f.prepareScreen(ctx, s, size)
+	start := time.Now()
+	img, err := f.prepareScreen(ctx, s, size, &tm)
 	if err != nil {
-		return Output{}, res, err
+		return Output{}, res, tm, err
 	}
 	var buf bytes.Buffer
 	if err := photos.EncodeJPEG(&buf, img); err != nil {
-		return Output{}, res, fmt.Errorf("encoding: %w", err)
+		return Output{}, res, tm, fmt.Errorf("encoding: %w", err)
 	}
 	f.Cache.Put(key, buf.Bytes(), "image/jpeg")
-	return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, res, nil
+	tm.draw = time.Since(start) - tm.fetch
+	return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, res, tm, nil
 }
 
-// prepareScreen draws s at size. Its errors are *stageError. When the frame
-// has the chyron on, it is drawn on each photo.
-func (f *Frame) prepareScreen(ctx context.Context, s photos.Screen, size image.Point) (image.Image, error) {
+// prepareScreen draws s at size, adding the time spent opening photos to
+// tm.fetch. Its errors are *stageError. When the frame has the chyron on, it
+// is drawn on each photo.
+func (f *Frame) prepareScreen(ctx context.Context, s photos.Screen, size image.Point, tm *timing) (image.Image, error) {
 	if s.Layout != photos.Pair {
 		prep := photos.Prepare
 		if s.Layout == photos.Contain {
 			prep = photos.PrepareContain
 		}
-		img, label, err := f.preparePhoto(ctx, s.Photos[0], size, prep)
+		img, label, err := f.preparePhoto(ctx, s.Photos[0], size, prep, tm)
 		if err != nil {
 			return nil, err
 		}
@@ -313,7 +334,7 @@ func (f *Frame) prepareScreen(ctx context.Context, s photos.Screen, size image.P
 	var labels [2]chyron.Label
 	var rects [2]image.Rectangle
 	for i, p := range s.Photos {
-		img, label, err := f.preparePhoto(ctx, p, half, photos.Prepare)
+		img, label, err := f.preparePhoto(ctx, p, half, photos.Prepare, tm)
 		if err != nil {
 			return nil, err
 		}
@@ -333,11 +354,13 @@ func (f *Frame) prepareScreen(ctx context.Context, s photos.Screen, size image.P
 
 // preparePhoto opens p from its source and prepares it at size with prep,
 // closing it before returning, and returns the label its chyron would show.
-// Its errors are *stageError.
-func (f *Frame) preparePhoto(ctx context.Context, p photos.Photo, size image.Point, prep func(io.Reader, image.Point) (*image.RGBA, photos.Meta, error)) (*image.RGBA, chyron.Label, error) {
+// The time Open took is added to tm.fetch. Its errors are *stageError.
+func (f *Frame) preparePhoto(ctx context.Context, p photos.Photo, size image.Point, prep func(io.Reader, image.Point) (*image.RGBA, photos.Meta, error), tm *timing) (*image.RGBA, chyron.Label, error) {
 	ctx, cancel := context.WithTimeout(ctx, openLimit)
 	defer cancel()
+	start := time.Now()
 	r, err := p.Source.Open(ctx, p)
+	tm.fetch += time.Since(start)
 	if err != nil {
 		return nil, chyron.Label{}, &stageError{metrics.StageRead, err}
 	}
