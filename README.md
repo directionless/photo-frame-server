@@ -251,18 +251,19 @@ has neither until it first sends a reading.
 `photo_frame_server_secrets_rejected` is 1 while changed secrets are being
 rejected as invalid (see Config).
 
-Where the time goes, as histograms:
+Where the time goes, as histograms. `request_*` is time a frame spends
+waiting for its answer; `background_*` is work no frame waits on.
 
-- `photo_frame_server_wake_seconds{frame}`: answering a frame's request,
-  which is how long it stays awake waiting on the server.
-- `photo_frame_server_photo_screen_seconds{frame,result}`: a request's photo
-  screen, listing included, by where it came from (`hit_prefetch`,
-  `hit_disk`, `miss`, or `none` for the "No photos" screen).
-- `photo_frame_server_photo_fetch_seconds{source}`: opening one photo
-  (`folder` or `icloud`), for a request or a prefetch.
-- `photo_frame_server_photo_draw_seconds`: decoding, resizing and encoding
-  one screen.
-- `photo_frame_server_album_list_seconds`: listing an iCloud album.
+- `photo_frame_server_request_seconds{frame,screen}`: answering a frame,
+  by the screen it got (`photo`, `today` or `week`).
+- `photo_frame_server_request_photo_seconds{frame,stage}`: the photo
+  screen's part of that, by stage: `list` (waiting for listings), `fetch`
+  (downloading a screen's photos) and `draw` (decoding, resizing, encoding).
+  The stages don't overlap; a screen found ready has no fetch or draw.
+- `photo_frame_server_background_prefetch_seconds{frame,stage}`: preparing
+  the next screens, `fetch` and `draw`.
+- `photo_frame_server_background_album_list_seconds`: listing an iCloud
+  album.
 
 The disk cache reports `photo_frame_server_photo_cache_bytes`, `_entries`,
 `_max_bytes` and `_evictions_total`; `photo_frame_server_photo_cache_total`

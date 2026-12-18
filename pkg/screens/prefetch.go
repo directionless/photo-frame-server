@@ -136,6 +136,7 @@ func (f *Frame) prefetchPhoto(p photos.Screen, size image.Point, keep bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), prefetchLimit)
 	defer cancel()
 	out, res, tm, err := f.photoOutput(ctx, p, size)
+	tm.observe(metrics.BackgroundPrefetchSeconds, f.Name, res, err)
 	if err != nil {
 		// A budget overrun means a frame waited too long, so isn't counted here.
 		if stage := errorStage(err); stage != "" {

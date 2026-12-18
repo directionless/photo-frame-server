@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/cron"
+	"github.com/directionless/photo-frame-server/pkg/metrics"
 	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/screens"
 )
@@ -73,6 +74,7 @@ func LowBattery(h http.Header) bool {
 
 // Serve runs one fetch through the mode machine and renders the result.
 func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Response {
+	start := time.Now()
 	prev := mode.DecodeETag(r.IfNoneMatch)
 	wake := WakeFromHeader(r.Header)
 	if r.Wake != nil {
@@ -105,5 +107,6 @@ func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Respons
 		resp.Status = http.StatusNotModified
 		resp.Output.Body = nil
 	}
+	metrics.RequestSeconds.WithLabelValues(f.Name, resp.Screen.String()).Observe(time.Since(start).Seconds())
 	return resp
 }

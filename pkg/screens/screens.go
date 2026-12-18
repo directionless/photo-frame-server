@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/directionless/photo-frame-server/pkg/calendar"
 	"github.com/directionless/photo-frame-server/pkg/chyron"
 	"github.com/directionless/photo-frame-server/pkg/chyron/places"
@@ -95,6 +97,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 	defer cancel()
 	list, h, failed := f.Photos.List(ctx)
 	listTook := time.Since(start)
+	metrics.RequestPhotoSeconds.WithLabelValues(f.Name, metrics.TimingList).Observe(listTook.Seconds())
 	if failed {
 		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageList).Inc()
 	}
@@ -112,6 +115,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 		f.prefetch.wait(ctx, cacheKey(s, size, f.renderOptions()))
 		out, res, tm, err := f.photoOutput(ctx, s, size)
 		metrics.PhotoCache.WithLabelValues(f.Name, string(res)).Inc()
+		tm.observe(metrics.RequestPhotoSeconds, f.Name, res, err)
 		if err != nil {
 			// After the budget ran out, the failure is counted once below.
 			if stage := errorStage(err); stage != "" && ctx.Err() == nil {
@@ -121,7 +125,6 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 			continue
 		}
 		st.Pos = s.Pos
-		metrics.ScreenSeconds.WithLabelValues(f.Name, string(res)).Observe(time.Since(start).Seconds())
 		slog.Info("photo screen", "frame", f.Name, "photos", screenNames(s), "pos", s.Pos, "cache", string(res), "tries", i+1,
 			"took", ms(time.Since(start)), "list_took", ms(listTook), "fetch_took", ms(tm.fetch), "draw_took", ms(tm.draw))
 		f.startPrefetch(list, st.Seed, s.Pos+1, size, f.Misfit)
@@ -138,7 +141,6 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageBudget).Inc()
 		slog.Warn("photo time budget spent", "frame", f.Name, "budget", photoBudget)
 	}
-	metrics.ScreenSeconds.WithLabelValues(f.Name, metrics.ScreenNone).Observe(time.Since(start).Seconds())
 	if len(screens) == 0 && len(list) > 0 {
 		slog.Warn("no photos screen", "frame", f.Name, "reason", "all photos the wrong orientation", "listed", len(list))
 		return messageOutput(f, size, "No photos", "All photos skipped: wrong orientation for this frame", lowBattery), st
@@ -269,6 +271,18 @@ type timing struct {
 	draw  time.Duration // decoding, resizing, the chyron and encoding
 }
 
+// observe records a screen's fetch and draw times in h, by frame and stage,
+// when the screen was drawn (res is a miss); draw only if it succeeded.
+func (tm timing) observe(h *prometheus.HistogramVec, frame string, res cacheResult, err error) {
+	if res != cacheMiss {
+		return
+	}
+	h.WithLabelValues(frame, metrics.TimingFetch).Observe(tm.fetch.Seconds())
+	if err == nil {
+		h.WithLabelValues(frame, metrics.TimingDraw).Observe(tm.draw.Seconds())
+	}
+}
+
 // ms rounds d for logs.
 func ms(d time.Duration) time.Duration { return d.Round(time.Millisecond) }
 
@@ -300,7 +314,6 @@ func (f *Frame) photoOutput(ctx context.Context, s photos.Screen, size image.Poi
 	}
 	f.Cache.Put(key, buf.Bytes(), "image/jpeg")
 	tm.draw = time.Since(start) - tm.fetch
-	metrics.PhotoDrawSeconds.Observe(tm.draw.Seconds())
 	return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, res, tm, nil
 }
 
@@ -363,13 +376,7 @@ func (f *Frame) preparePhoto(ctx context.Context, p photos.Photo, size image.Poi
 	defer cancel()
 	start := time.Now()
 	r, err := p.Source.Open(ctx, p)
-	took := time.Since(start)
-	tm.fetch += took
-	kind := metrics.SourceFolder
-	if _, ok := p.Source.(*photos.ICloudAlbum); ok {
-		kind = metrics.SourceICloud
-	}
-	metrics.PhotoFetchSeconds.WithLabelValues(kind).Observe(took.Seconds())
+	tm.fetch += time.Since(start)
 	if err != nil {
 		return nil, chyron.Label{}, &stageError{metrics.StageRead, err}
 	}

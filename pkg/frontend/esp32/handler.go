@@ -54,7 +54,6 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		h.Set("ETag", resp.ETag)
 		h.Set("Cache-Control", "no-store")
 		metrics.Wakes.WithLabelValues(name, wake.String()).Inc()
-		metrics.WakeSeconds.WithLabelValues(name).Observe(time.Since(start).Seconds())
 		if pct, ok := Battery(r.Header); ok {
 			metrics.Battery(name, pct, pct < LowBatteryPercent)
 		}

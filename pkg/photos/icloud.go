@@ -208,7 +208,7 @@ func (a *ICloudAlbum) refresh(done chan struct{}) {
 
 // apply records a refresh's result, which took took; the caller holds a.mu.
 func (a *ICloudAlbum) apply(name string, photos []Photo, err error, took time.Duration) {
-	metrics.AlbumListSeconds.Observe(took.Seconds())
+	metrics.BackgroundAlbumListSeconds.Observe(took.Seconds())
 	took = took.Round(time.Millisecond)
 	if err != nil {
 		a.lastErr = err

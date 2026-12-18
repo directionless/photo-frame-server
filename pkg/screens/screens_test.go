@@ -817,19 +817,39 @@ func histCount(t *testing.T, name string, labels map[string]string) uint64 {
 func TestPhotoTimingMetrics(t *testing.T) {
 	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
 	f := cachedFrame(t, src, nil)
-	screen := map[string]string{"frame": f.Name, "result": "miss"}
-	fetch := map[string]string{"source": "folder"}
-	screens0, fetch0 := histCount(t, "photo_frame_server_photo_screen_seconds", screen), histCount(t, "photo_frame_server_photo_fetch_seconds", fetch)
-	draw0 := histCount(t, "photo_frame_server_photo_draw_seconds", nil)
-	renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	type series struct{ name, stage string }
+	all := []series{
+		{"photo_frame_server_request_photo_seconds", "list"},
+		{"photo_frame_server_request_photo_seconds", "fetch"},
+		{"photo_frame_server_request_photo_seconds", "draw"},
+		{"photo_frame_server_background_prefetch_seconds", "fetch"},
+		{"photo_frame_server_background_prefetch_seconds", "draw"},
+	}
+	count := func(s series) uint64 {
+		return histCount(t, s.name, map[string]string{"frame": f.Name, "stage": s.stage})
+	}
+	before := map[series]uint64{}
+	for _, s := range all {
+		before[s] = count(s)
+	}
+	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	f.waitPrefetch()
-	if d := histCount(t, "photo_frame_server_photo_screen_seconds", screen) - screens0; d != 1 {
-		t.Errorf("screen observations rose by %d, want 1 (the request, not the prefetch)", d)
+	for _, s := range all {
+		if d := count(s) - before[s]; d != 1 {
+			t.Errorf("%s{stage=%q} rose by %d, want 1", s.name, s.stage, d)
+		}
 	}
-	if d := histCount(t, "photo_frame_server_photo_fetch_seconds", fetch) - fetch0; d != 2 {
-		t.Errorf("fetch observations rose by %d, want 2 (the request and the prefetch)", d)
-	}
-	if d := histCount(t, "photo_frame_server_photo_draw_seconds", nil) - draw0; d != 2 {
-		t.Errorf("draw observations rose by %d, want 2", d)
+	// The next request finds its screen prefetched: a list, no fetch or draw.
+	st.Pos++
+	renderState(f, st)
+	f.waitPrefetch()
+	for _, s := range all[:3] {
+		want := uint64(1)
+		if s.stage == "list" {
+			want = 2
+		}
+		if d := count(s) - before[s]; d != want {
+			t.Errorf("after a prefetch hit, %s{stage=%q} rose by %d, want %d", s.name, s.stage, d, want)
+		}
 	}
 }

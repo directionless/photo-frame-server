@@ -88,54 +88,53 @@ var SecretsRejected = prometheus.NewGauge(prometheus.GaugeOpts{
 	Help: "1 while changed secrets are rejected as invalid and the server runs with the old values, 0 otherwise.",
 })
 
-// WakeSeconds is how long the server took to answer each frame request, by
-// frame: the time the frame stays awake waiting on the server.
-var WakeSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-	Name:    "photo_frame_server_wake_seconds",
-	Help:    "Time to answer a frame request, by frame.",
-	Buckets: []float64{.01, .05, .1, .25, .5, 1, 2, 4, 8, 15, 30},
-}, []string{"frame"})
+// Timing metrics are named by who waits on the work: request_* is time a
+// frame spends waiting for its answer, background_* is work no frame waits
+// on. Within a request, the photo stages don't overlap, so summing them over
+// stage gives the photo's share of the request.
 
-// ScreenNone is the ScreenSeconds result for a "No photos" screen.
-const ScreenNone = "none"
-
-// ScreenSeconds is how long a frame request spent producing its photo
-// screen, listing included, by frame and where the screen came from (a
-// PhotoCache result, or none for the "No photos" screen).
-var ScreenSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-	Name:    "photo_frame_server_photo_screen_seconds",
-	Help:    "Time a frame request spent producing its photo screen, by frame and result (hit_prefetch, hit_disk, miss or none).",
-	Buckets: []float64{.01, .05, .1, .25, .5, 1, 2, 4, 8, 15, 20},
-}, []string{"frame", "result"})
-
-// Photo source kinds, for PhotoFetchSeconds.
+// Timing stages.
 const (
-	SourceFolder = "folder"
-	SourceICloud = "icloud"
+	TimingList  = "list"  // waiting for the photo sources' listings
+	TimingFetch = "fetch" // opening (downloading) a screen's photos
+	TimingDraw  = "draw"  // decoding, resizing, the chyron and encoding
 )
 
-// PhotoFetchSeconds is how long opening one photo from its source took,
-// whether for a request or a prefetch, by source kind. Failed opens count.
-var PhotoFetchSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-	Name:    "photo_frame_server_photo_fetch_seconds",
-	Help:    "Time to open (download) one photo, for a request or a prefetch, by source kind (folder or icloud).",
-	Buckets: []float64{.01, .05, .1, .25, .5, 1, 2, 4, 8, 15},
-}, []string{"source"})
+// timingBuckets suit everything from a cache hit to a slow download.
+var timingBuckets = []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2, 4, 8, 15, 30}
 
-// PhotoDrawSeconds is how long drawing one screen took once its photos were
-// open: decoding, resizing, the chyron and encoding.
-var PhotoDrawSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
-	Name:    "photo_frame_server_photo_draw_seconds",
-	Help:    "Time to draw one photo screen from opened photos: decoding, resizing, the chyron and encoding.",
-	Buckets: []float64{.01, .025, .05, .1, .25, .5, 1, 2, 4},
-})
+// RequestSeconds is how long answering a frame request took, by frame and
+// the screen answered with (photo, today or week), 304s included.
+var RequestSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_request_seconds",
+	Help:    "Time to answer a frame request, by frame and screen (photo, today or week).",
+	Buckets: timingBuckets,
+}, []string{"frame", "screen"})
 
-// AlbumListSeconds is how long listing an iCloud album took, successful or
-// not.
-var AlbumListSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
-	Name:    "photo_frame_server_album_list_seconds",
-	Help:    "Time to list an iCloud album, successful or not.",
-	Buckets: []float64{.1, .25, .5, 1, 2, 4, 8, 15},
+// RequestPhotoSeconds is the photo screen's part of a request, by frame and
+// stage (list, fetch or draw). fetch and draw are observed once per screen
+// drawn, including failed tries; a screen found ready has neither.
+var RequestPhotoSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_request_photo_seconds",
+	Help:    "Time a frame request spent on its photo screen, by frame and stage (list, fetch or draw).",
+	Buckets: timingBuckets,
+}, []string{"frame", "stage"})
+
+// BackgroundPrefetchSeconds is time spent preparing a frame's next screens
+// after its request was answered, by frame and stage (fetch or draw).
+var BackgroundPrefetchSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_background_prefetch_seconds",
+	Help:    "Time spent preparing a frame's next screens in the background, by frame and stage (fetch or draw).",
+	Buckets: timingBuckets,
+}, []string{"frame", "stage"})
+
+// BackgroundAlbumListSeconds is how long listing an iCloud album took,
+// successful or not. Listings always run in the background; a request that
+// waits on one counts the wait as its list stage.
+var BackgroundAlbumListSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_background_album_list_seconds",
+	Help:    "Time to list an iCloud album in the background, successful or not.",
+	Buckets: timingBuckets,
 })
 
 // The disk cache of finished screens. They stay 0 without one.
@@ -160,10 +159,7 @@ var (
 
 func init() {
 	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache, BatteryPercent, BatteryLow, SecretsRejected,
-		WakeSeconds, ScreenSeconds, PhotoFetchSeconds, PhotoDrawSeconds, AlbumListSeconds, CacheBytes, CacheMaxBytes, CacheEntries, CacheEvictions)
-	for _, kind := range []string{SourceFolder, SourceICloud} {
-		PhotoFetchSeconds.WithLabelValues(kind)
-	}
+		RequestSeconds, RequestPhotoSeconds, BackgroundPrefetchSeconds, BackgroundAlbumListSeconds, CacheBytes, CacheMaxBytes, CacheEntries, CacheEvictions)
 }
 
 // Activity records that an activity just succeeded. It panics on a name not
