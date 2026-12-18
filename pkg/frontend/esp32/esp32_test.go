@@ -23,7 +23,6 @@ import (
 	"github.com/directionless/photo-frame-server/pkg/mode"
 	"github.com/directionless/photo-frame-server/pkg/photos"
 	"github.com/directionless/photo-frame-server/pkg/screens"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -484,41 +483,22 @@ func TestHandlerBatteryMetrics(t *testing.T) {
 	}
 }
 
-// requestCount is how many requests photo_frame_server_request_seconds holds
-// for frame and screen.
-func requestCount(t *testing.T, frame, screen string) uint64 {
-	t.Helper()
-	mfs, err := prometheus.DefaultGatherer.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, mf := range mfs {
-		if mf.GetName() != "photo_frame_server_request_seconds" {
-			continue
-		}
-	series:
-		for _, m := range mf.GetMetric() {
-			for _, l := range m.GetLabel() {
-				if (l.GetName() == "frame" && l.GetValue() != frame) || (l.GetName() == "screen" && l.GetValue() != screen) {
-					continue series
-				}
-			}
-			return m.GetHistogram().GetSampleCount()
-		}
-	}
-	return 0
+// requestCount is how many requests photo_frame_server_frame_request_seconds
+// holds for frame and screen.
+func requestCount(frame, screen string) uint64 {
+	return metrics.HistogramCount("photo_frame_server_frame_request_seconds", map[string]string{"frame": frame, "screen": screen})
 }
 
-func TestRequestSeconds(t *testing.T) {
+func TestFrameRequestSeconds(t *testing.T) {
 	f, _ := testFrame(t)
 	s := &Server{}
-	photo0, today0 := requestCount(t, f.Name, "photo"), requestCount(t, f.Name, "today")
+	photo0, today0 := requestCount(f.Name, "photo"), requestCount(f.Name, "today")
 	r := s.Serve(t.Context(), f, Request{Header: trigger("schedule"), Now: at(14, 0, 2)})
 	s.Serve(t.Context(), f, Request{Header: trigger("rotate_button"), Now: at(14, 1, 2), IfNoneMatch: r.ETag})
-	if d := requestCount(t, f.Name, "photo") - photo0; d != 1 {
+	if d := requestCount(f.Name, "photo") - photo0; d != 1 {
 		t.Errorf("photo requests rose by %d, want 1", d)
 	}
-	if d := requestCount(t, f.Name, "today") - today0; d != 1 {
+	if d := requestCount(f.Name, "today") - today0; d != 1 {
 		t.Errorf("today requests rose by %d, want 1", d)
 	}
 }

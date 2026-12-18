@@ -605,13 +605,14 @@ func TestKeepWarm(t *testing.T) {
 	}
 }
 
-func TestHTTPRequestsCounted(t *testing.T) {
+func TestHTTPRequestsTimed(t *testing.T) {
 	mux, _, err := newMux(iCloudConfig(t), http.DefaultClient, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := func(handler, code string) float64 {
-		return testutil.ToFloat64(metrics.HTTPRequests.WithLabelValues(handler, "GET", code))
+	count := func(handler, code string) uint64 {
+		return metrics.HistogramCount("photo_frame_server_http_request_duration_seconds",
+			map[string]string{"handler": handler, "method": "GET", "code": code})
 	}
 	cases := []struct{ path, handler, code string }{
 		{"/healthz", "GET /healthz", "200"},
@@ -626,7 +627,7 @@ func TestHTTPRequestsCounted(t *testing.T) {
 			t.Errorf("%s answered %d, want %s", c.path, rec.Code, c.code)
 		}
 		if d := count(c.handler, c.code) - before; d != 1 {
-			t.Errorf("%s: requests{handler=%q,code=%s} rose by %v, want 1", c.path, c.handler, c.code, d)
+			t.Errorf("%s: requests{handler=%q,code=%s} rose by %d, want 1", c.path, c.handler, c.code, d)
 		}
 	}
 }

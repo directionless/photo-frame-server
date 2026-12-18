@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"golang.org/x/image/bmp"
 
@@ -789,44 +788,19 @@ func TestOrientationFlipReseeds(t *testing.T) {
 	}
 }
 
-// histCount is how many observations the histogram name holds in the series
-// with labels.
-func histCount(t *testing.T, name string, labels map[string]string) uint64 {
-	t.Helper()
-	mfs, err := prometheus.DefaultGatherer.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, mf := range mfs {
-		if mf.GetName() != name {
-			continue
-		}
-	series:
-		for _, m := range mf.GetMetric() {
-			for _, l := range m.GetLabel() {
-				if v, ok := labels[l.GetName()]; ok && v != l.GetValue() {
-					continue series
-				}
-			}
-			return m.GetHistogram().GetSampleCount()
-		}
-	}
-	return 0
-}
-
 func TestPhotoTimingMetrics(t *testing.T) {
 	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
 	f := cachedFrame(t, src, nil)
 	type series struct{ name, stage string }
 	all := []series{
-		{"photo_frame_server_request_photo_seconds", "list"},
-		{"photo_frame_server_request_photo_seconds", "fetch"},
-		{"photo_frame_server_request_photo_seconds", "draw"},
+		{"photo_frame_server_frame_request_photo_seconds", "list"},
+		{"photo_frame_server_frame_request_photo_seconds", "fetch"},
+		{"photo_frame_server_frame_request_photo_seconds", "draw"},
 		{"photo_frame_server_background_prefetch_seconds", "fetch"},
 		{"photo_frame_server_background_prefetch_seconds", "draw"},
 	}
 	count := func(s series) uint64 {
-		return histCount(t, s.name, map[string]string{"frame": f.Name, "stage": s.stage})
+		return metrics.HistogramCount(s.name, map[string]string{"frame": f.Name, "stage": s.stage})
 	}
 	before := map[series]uint64{}
 	for _, s := range all {

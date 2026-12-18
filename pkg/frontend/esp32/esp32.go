@@ -107,6 +107,6 @@ func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Respons
 		resp.Status = http.StatusNotModified
 		resp.Output.Body = nil
 	}
-	metrics.RequestSeconds.WithLabelValues(f.Name, resp.Screen.String()).Observe(time.Since(start).Seconds())
+	metrics.FrameRequestSeconds.WithLabelValues(f.Name, resp.Screen.String()).Observe(time.Since(start).Seconds())
 	return resp
 }

@@ -97,7 +97,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 	defer cancel()
 	list, h, failed := f.Photos.List(ctx)
 	listTook := time.Since(start)
-	metrics.RequestPhotoSeconds.WithLabelValues(f.Name, metrics.TimingList).Observe(listTook.Seconds())
+	metrics.FrameRequestPhotoSeconds.WithLabelValues(f.Name, metrics.TimingList).Observe(listTook.Seconds())
 	if failed {
 		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageList).Inc()
 	}
@@ -115,7 +115,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 		f.prefetch.wait(ctx, cacheKey(s, size, f.renderOptions()))
 		out, res, tm, err := f.photoOutput(ctx, s, size)
 		metrics.PhotoCache.WithLabelValues(f.Name, string(res)).Inc()
-		tm.observe(metrics.RequestPhotoSeconds, f.Name, res, err)
+		tm.observe(metrics.FrameRequestPhotoSeconds, f.Name, res, err)
 		if err != nil {
 			// After the budget ran out, the failure is counted once below.
 			if stage := errorStage(err); stage != "" && ctx.Err() == nil {

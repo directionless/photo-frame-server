@@ -251,12 +251,17 @@ has neither until it first sends a reading.
 `photo_frame_server_secrets_rejected` is 1 while changed secrets are being
 rejected as invalid (see Config).
 
-Where the time goes, as histograms. `request_*` is time a frame spends
-waiting for its answer; `background_*` is work no frame waits on.
+Where the time goes, as histograms, in layers: `http_*` is every request
+by route, `frame_request_*` is time a frame spends waiting for its answer,
+and `background_*` is work no frame waits on.
 
-- `photo_frame_server_request_seconds{frame,screen}`: answering a frame,
-  by the screen it got (`photo`, `today` or `week`).
-- `photo_frame_server_request_photo_seconds{frame,stage}`: the photo
+- `photo_frame_server_http_request_duration_seconds{handler,method,code}`:
+  every request, by route pattern (such as `GET /frame/{name}`, or `none`
+  when no route matched), method and status. Its `_count` is the request
+  count, so 401s from a frame with the wrong token show up there.
+- `photo_frame_server_frame_request_seconds{frame,screen}`: answering a
+  frame, by the screen it got (`photo`, `today` or `week`).
+- `photo_frame_server_frame_request_photo_seconds{frame,stage}`: the photo
   screen's part of that, by stage: `list` (waiting for listings), `fetch`
   (downloading a screen's photos) and `draw` (decoding, resizing, encoding).
   The stages don't overlap; a screen found ready has no fetch or draw.
@@ -268,9 +273,6 @@ waiting for its answer; `background_*` is work no frame waits on.
 The disk cache reports `photo_frame_server_photo_cache_bytes`, `_entries`,
 `_max_bytes` and `_evictions_total`; `photo_frame_server_photo_cache_total`
 counts each lookup's result.
-`photo_frame_server_http_requests_total{handler,method,code}` counts every
-request by its route pattern (such as `GET /frame/{name}`, or `none` when no
-route matched), so 401s from a frame with the wrong token show up there.
 
 ### Helm
 

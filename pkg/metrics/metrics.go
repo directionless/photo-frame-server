@@ -89,10 +89,11 @@ var SecretsRejected = prometheus.NewGauge(prometheus.GaugeOpts{
 	Help: "1 while changed secrets are rejected as invalid and the server runs with the old values, 0 otherwise.",
 })
 
-// Timing metrics are named by who waits on the work: request_* is time a
-// frame spends waiting for its answer, background_* is work no frame waits
-// on. Within a request, the photo stages don't overlap, so summing them over
-// stage gives the photo's share of the request.
+// Timing metrics are named in layers: http_* is every request, by route, in
+// the usual Prometheus HTTP shape; frame_request_* is time a frame spends
+// waiting for its answer; background_* is work no frame waits on. Within a
+// frame request, the photo stages don't overlap, so summing them over stage
+// gives the photo's share of the request.
 
 // Timing stages.
 const (
@@ -104,19 +105,19 @@ const (
 // timingBuckets suit everything from a cache hit to a slow download.
 var timingBuckets = []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2, 4, 8, 15, 30}
 
-// RequestSeconds is how long answering a frame request took, by frame and
+// FrameRequestSeconds is how long answering a frame request took, by frame and
 // the screen answered with (photo, today or week), 304s included.
-var RequestSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-	Name:    "photo_frame_server_request_seconds",
+var FrameRequestSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_frame_request_seconds",
 	Help:    "Time to answer a frame request, by frame and screen (photo, today or week).",
 	Buckets: timingBuckets,
 }, []string{"frame", "screen"})
 
-// RequestPhotoSeconds is the photo screen's part of a request, by frame and
+// FrameRequestPhotoSeconds is the photo screen's part of a request, by frame and
 // stage (list, fetch or draw). fetch and draw are observed once per screen
 // drawn, including failed tries; a screen found ready has neither.
-var RequestPhotoSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-	Name:    "photo_frame_server_request_photo_seconds",
+var FrameRequestPhotoSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_frame_request_photo_seconds",
 	Help:    "Time a frame request spent on its photo screen, by frame and stage (list, fetch or draw).",
 	Buckets: timingBuckets,
 }, []string{"frame", "stage"})
@@ -138,11 +139,13 @@ var BackgroundAlbumListSeconds = prometheus.NewHistogram(prometheus.HistogramOpt
 	Buckets: timingBuckets,
 })
 
-// HTTPRequests counts every request the server answers, by the route
-// pattern that matched ("none" if none did), method and status code.
-var HTTPRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
-	Name: "photo_frame_server_http_requests_total",
-	Help: "HTTP requests answered, by route pattern (none if no route matched), method and status code.",
+// HTTPRequestDuration is how long each HTTP request took, by the route
+// pattern that matched ("none" if none did), method and status code: the
+// usual Prometheus HTTP histogram, whose _count is the request count.
+var HTTPRequestDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_http_request_duration_seconds",
+	Help:    "HTTP request duration, by route pattern (none if no route matched), method and status code.",
+	Buckets: timingBuckets,
 }, []string{"handler", "method", "code"})
 
 // The disk cache of finished screens. They stay 0 without one.
@@ -167,9 +170,9 @@ var (
 
 func init() {
 	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache, BatteryPercent, BatteryLow, SecretsRejected,
-		RequestSeconds, RequestPhotoSeconds, BackgroundPrefetchSeconds, BackgroundAlbumListSeconds, CacheBytes, CacheMaxBytes, CacheEntries, CacheEvictions, HTTPRequests)
+		FrameRequestSeconds, FrameRequestPhotoSeconds, BackgroundPrefetchSeconds, BackgroundAlbumListSeconds, CacheBytes, CacheMaxBytes, CacheEntries, CacheEvictions, HTTPRequestDuration)
 	// So rate() works from the start on the route that matters.
-	HTTPRequests.WithLabelValues("GET /frame/{name}", http.MethodGet, "200")
+	HTTPRequestDuration.WithLabelValues("GET /frame/{name}", http.MethodGet, "200")
 }
 
 // Activity records that an activity just succeeded. It panics on a name not
@@ -202,4 +205,33 @@ func InitFrame(frame string) {
 	for _, result := range cacheResults {
 		PhotoCache.WithLabelValues(frame, result)
 	}
+}
+
+// HistogramCount is how many observations the registered histogram name
+// holds in its series whose labels include labels, or 0 if there is none.
+// For tests.
+func HistogramCount(name string, labels map[string]string) uint64 {
+	mfs, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		return 0
+	}
+	for _, mf := range mfs {
+		if mf.GetName() != name {
+			continue
+		}
+	series:
+		for _, m := range mf.GetMetric() {
+			have := map[string]string{}
+			for _, l := range m.GetLabel() {
+				have[l.GetName()] = l.GetValue()
+			}
+			for k, v := range labels {
+				if have[k] != v {
+					continue series
+				}
+			}
+			return m.GetHistogram().GetSampleCount()
+		}
+	}
+	return 0
 }

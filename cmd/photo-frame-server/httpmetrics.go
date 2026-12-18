@@ -3,25 +3,27 @@ package main
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/metrics"
 )
 
-// countRequests counts every request mux answers in
-// photo_frame_server_http_requests_total, by the route pattern that matched
+// instrument times every request mux answers in
+// photo_frame_server_http_request_duration_seconds, by the route pattern that matched
 // (never the path, which holds frame names), method and status code. A
 // frontend's own mux sets the pattern again, so the innermost one counts:
 // "GET /frame/{name}", not "/frame/". Requests no route matched count under
 // handler "none".
-func countRequests(mux *http.ServeMux) http.Handler {
+func instrument(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
 		mux.ServeHTTP(rec, r) // sets r.Pattern on this same request
 		handler := r.Pattern
 		if handler == "" {
 			handler = "none"
 		}
-		metrics.HTTPRequests.WithLabelValues(handler, method(r.Method), strconv.Itoa(rec.code)).Inc()
+		metrics.HTTPRequestDuration.WithLabelValues(handler, method(r.Method), strconv.Itoa(rec.code)).Observe(time.Since(start).Seconds())
 	})
 }
 
