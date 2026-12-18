@@ -1,5 +1,10 @@
 # photo-frame-server
 
+> [!NOTE]
+> This project, code and documentation alike, was generated with an LLM.
+> It has been tested only as far as the status note below says.
+> Caveat emptor: check it yourself before you rely on it.
+
 A small server for e-paper picture frames. It shows photos from a folder and
 switches to a calendar when you press the frame's button:
 
