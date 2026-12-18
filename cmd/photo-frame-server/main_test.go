@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -601,5 +602,31 @@ func TestKeepWarm(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("keepWarm didn't stop when its context ended")
+	}
+}
+
+func TestHTTPRequestsCounted(t *testing.T) {
+	mux, _, err := newMux(iCloudConfig(t), http.DefaultClient, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func(handler, code string) float64 {
+		return testutil.ToFloat64(metrics.HTTPRequests.WithLabelValues(handler, "GET", code))
+	}
+	cases := []struct{ path, handler, code string }{
+		{"/healthz", "GET /healthz", "200"},
+		{"/frame/nope", "GET /frame/{name}", "404"}, // no such frame
+		{"/nowhere", "none", "404"},
+	}
+	for _, c := range cases {
+		before := count(c.handler, c.code)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, c.path, nil))
+		if strconv.Itoa(rec.Code) != c.code {
+			t.Errorf("%s answered %d, want %s", c.path, rec.Code, c.code)
+		}
+		if d := count(c.handler, c.code) - before; d != 1 {
+			t.Errorf("%s: requests{handler=%q,code=%s} rose by %v, want 1", c.path, c.handler, c.code, d)
+		}
 	}
 }

@@ -4,6 +4,7 @@ package metrics
 
 import (
 	"fmt"
+	"net/http"
 
 	"github.com/prometheus/client_golang/prometheus"
 	versioncollector "github.com/prometheus/client_golang/prometheus/collectors/version"
@@ -137,6 +138,13 @@ var BackgroundAlbumListSeconds = prometheus.NewHistogram(prometheus.HistogramOpt
 	Buckets: timingBuckets,
 })
 
+// HTTPRequests counts every request the server answers, by the route
+// pattern that matched ("none" if none did), method and status code.
+var HTTPRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "photo_frame_server_http_requests_total",
+	Help: "HTTP requests answered, by route pattern (none if no route matched), method and status code.",
+}, []string{"handler", "method", "code"})
+
 // The disk cache of finished screens. They stay 0 without one.
 var (
 	CacheBytes = prometheus.NewGauge(prometheus.GaugeOpts{
@@ -159,7 +167,9 @@ var (
 
 func init() {
 	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache, BatteryPercent, BatteryLow, SecretsRejected,
-		RequestSeconds, RequestPhotoSeconds, BackgroundPrefetchSeconds, BackgroundAlbumListSeconds, CacheBytes, CacheMaxBytes, CacheEntries, CacheEvictions)
+		RequestSeconds, RequestPhotoSeconds, BackgroundPrefetchSeconds, BackgroundAlbumListSeconds, CacheBytes, CacheMaxBytes, CacheEntries, CacheEvictions, HTTPRequests)
+	// So rate() works from the start on the route that matters.
+	HTTPRequests.WithLabelValues("GET /frame/{name}", http.MethodGet, "200")
 }
 
 // Activity records that an activity just succeeded. It panics on a name not

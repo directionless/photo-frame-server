@@ -423,5 +423,5 @@ func newMux(cfg *config.Config, client *http.Client, ready func() bool) (http.Ha
 		_, _ = io.WriteString(w, "ok\n") // a probe that hung up: nothing to do
 	})
 	mux.Handle("GET /metrics", promhttp.Handler())
-	return mux, frames, nil
+	return countRequests(mux), frames, nil
 }

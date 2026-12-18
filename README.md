@@ -268,6 +268,9 @@ waiting for its answer; `background_*` is work no frame waits on.
 The disk cache reports `photo_frame_server_photo_cache_bytes`, `_entries`,
 `_max_bytes` and `_evictions_total`; `photo_frame_server_photo_cache_total`
 counts each lookup's result.
+`photo_frame_server_http_requests_total{handler,method,code}` counts every
+request by its route pattern (such as `GET /frame/{name}`, or `none` when no
+route matched), so 401s from a frame with the wrong token show up there.
 
 ### Helm
 
