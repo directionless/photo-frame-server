@@ -88,8 +88,82 @@ var SecretsRejected = prometheus.NewGauge(prometheus.GaugeOpts{
 	Help: "1 while changed secrets are rejected as invalid and the server runs with the old values, 0 otherwise.",
 })
 
+// WakeSeconds is how long the server took to answer each frame request, by
+// frame: the time the frame stays awake waiting on the server.
+var WakeSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_wake_seconds",
+	Help:    "Time to answer a frame request, by frame.",
+	Buckets: []float64{.01, .05, .1, .25, .5, 1, 2, 4, 8, 15, 30},
+}, []string{"frame"})
+
+// ScreenNone is the ScreenSeconds result for a "No photos" screen.
+const ScreenNone = "none"
+
+// ScreenSeconds is how long a frame request spent producing its photo
+// screen, listing included, by frame and where the screen came from (a
+// PhotoCache result, or none for the "No photos" screen).
+var ScreenSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_photo_screen_seconds",
+	Help:    "Time a frame request spent producing its photo screen, by frame and result (hit_prefetch, hit_disk, miss or none).",
+	Buckets: []float64{.01, .05, .1, .25, .5, 1, 2, 4, 8, 15, 20},
+}, []string{"frame", "result"})
+
+// Photo source kinds, for PhotoFetchSeconds.
+const (
+	SourceFolder = "folder"
+	SourceICloud = "icloud"
+)
+
+// PhotoFetchSeconds is how long opening one photo from its source took,
+// whether for a request or a prefetch, by source kind. Failed opens count.
+var PhotoFetchSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_photo_fetch_seconds",
+	Help:    "Time to open (download) one photo, for a request or a prefetch, by source kind (folder or icloud).",
+	Buckets: []float64{.01, .05, .1, .25, .5, 1, 2, 4, 8, 15},
+}, []string{"source"})
+
+// PhotoDrawSeconds is how long drawing one screen took once its photos were
+// open: decoding, resizing, the chyron and encoding.
+var PhotoDrawSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_photo_draw_seconds",
+	Help:    "Time to draw one photo screen from opened photos: decoding, resizing, the chyron and encoding.",
+	Buckets: []float64{.01, .025, .05, .1, .25, .5, 1, 2, 4},
+})
+
+// AlbumListSeconds is how long listing an iCloud album took, successful or
+// not.
+var AlbumListSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+	Name:    "photo_frame_server_album_list_seconds",
+	Help:    "Time to list an iCloud album, successful or not.",
+	Buckets: []float64{.1, .25, .5, 1, 2, 4, 8, 15},
+})
+
+// The disk cache of finished screens. They stay 0 without one.
+var (
+	CacheBytes = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "photo_frame_server_photo_cache_bytes",
+		Help: "Bytes held by the disk cache of finished photo screens.",
+	})
+	CacheMaxBytes = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "photo_frame_server_photo_cache_max_bytes",
+		Help: "The disk cache's cap, in bytes; 0 for no cap or no cache.",
+	})
+	CacheEntries = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "photo_frame_server_photo_cache_entries",
+		Help: "Entries in the disk cache of finished photo screens.",
+	})
+	CacheEvictions = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "photo_frame_server_photo_cache_evictions_total",
+		Help: "Entries the disk cache deleted to stay under its cap.",
+	})
+)
+
 func init() {
-	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache, BatteryPercent, BatteryLow, SecretsRejected)
+	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache, BatteryPercent, BatteryLow, SecretsRejected,
+		WakeSeconds, ScreenSeconds, PhotoFetchSeconds, PhotoDrawSeconds, AlbumListSeconds, CacheBytes, CacheMaxBytes, CacheEntries, CacheEvictions)
+	for _, kind := range []string{SourceFolder, SourceICloud} {
+		PhotoFetchSeconds.WithLabelValues(kind)
+	}
 }
 
 // Activity records that an activity just succeeded. It panics on a name not

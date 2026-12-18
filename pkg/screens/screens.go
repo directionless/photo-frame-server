@@ -121,6 +121,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 			continue
 		}
 		st.Pos = s.Pos
+		metrics.ScreenSeconds.WithLabelValues(f.Name, string(res)).Observe(time.Since(start).Seconds())
 		slog.Info("photo screen", "frame", f.Name, "photos", screenNames(s), "pos", s.Pos, "cache", string(res), "tries", i+1,
 			"took", ms(time.Since(start)), "list_took", ms(listTook), "fetch_took", ms(tm.fetch), "draw_took", ms(tm.draw))
 		f.startPrefetch(list, st.Seed, s.Pos+1, size, f.Misfit)
@@ -137,6 +138,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageBudget).Inc()
 		slog.Warn("photo time budget spent", "frame", f.Name, "budget", photoBudget)
 	}
+	metrics.ScreenSeconds.WithLabelValues(f.Name, metrics.ScreenNone).Observe(time.Since(start).Seconds())
 	if len(screens) == 0 && len(list) > 0 {
 		slog.Warn("no photos screen", "frame", f.Name, "reason", "all photos the wrong orientation", "listed", len(list))
 		return messageOutput(f, size, "No photos", "All photos skipped: wrong orientation for this frame", lowBattery), st
@@ -298,6 +300,7 @@ func (f *Frame) photoOutput(ctx context.Context, s photos.Screen, size image.Poi
 	}
 	f.Cache.Put(key, buf.Bytes(), "image/jpeg")
 	tm.draw = time.Since(start) - tm.fetch
+	metrics.PhotoDrawSeconds.Observe(tm.draw.Seconds())
 	return Output{Body: buf.Bytes(), ContentType: "image/jpeg", Content: hashOf(buf.Bytes())}, res, tm, nil
 }
 
@@ -360,7 +363,13 @@ func (f *Frame) preparePhoto(ctx context.Context, p photos.Photo, size image.Poi
 	defer cancel()
 	start := time.Now()
 	r, err := p.Source.Open(ctx, p)
-	tm.fetch += time.Since(start)
+	took := time.Since(start)
+	tm.fetch += took
+	kind := metrics.SourceFolder
+	if _, ok := p.Source.(*photos.ICloudAlbum); ok {
+		kind = metrics.SourceICloud
+	}
+	metrics.PhotoFetchSeconds.WithLabelValues(kind).Observe(took.Seconds())
 	if err != nil {
 		return nil, chyron.Label{}, &stageError{metrics.StageRead, err}
 	}

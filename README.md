@@ -251,6 +251,23 @@ has neither until it first sends a reading.
 `photo_frame_server_secrets_rejected` is 1 while changed secrets are being
 rejected as invalid (see Config).
 
+Where the time goes, as histograms:
+
+- `photo_frame_server_wake_seconds{frame}`: answering a frame's request,
+  which is how long it stays awake waiting on the server.
+- `photo_frame_server_photo_screen_seconds{frame,result}`: a request's photo
+  screen, listing included, by where it came from (`hit_prefetch`,
+  `hit_disk`, `miss`, or `none` for the "No photos" screen).
+- `photo_frame_server_photo_fetch_seconds{source}`: opening one photo
+  (`folder` or `icloud`), for a request or a prefetch.
+- `photo_frame_server_photo_draw_seconds`: decoding, resizing and encoding
+  one screen.
+- `photo_frame_server_album_list_seconds`: listing an iCloud album.
+
+The disk cache reports `photo_frame_server_photo_cache_bytes`, `_entries`,
+`_max_bytes` and `_evictions_total`; `photo_frame_server_photo_cache_total`
+counts each lookup's result.
+
 ### Helm
 
 Each release pushes the chart to GHCR as an OCI chart, versioned like the

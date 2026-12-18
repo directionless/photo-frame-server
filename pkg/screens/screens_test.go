@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"golang.org/x/image/bmp"
 
@@ -785,5 +786,50 @@ func TestOrientationFlipReseeds(t *testing.T) {
 	_, again := Render(context.Background(), f, port, at(14, 10), true, false)
 	if again.Seed != port.Seed || again.Pos != port.Pos {
 		t.Errorf("same orientation reseeded: %+v then %+v", port, again)
+	}
+}
+
+// histCount is how many observations the histogram name holds in the series
+// with labels.
+func histCount(t *testing.T, name string, labels map[string]string) uint64 {
+	t.Helper()
+	mfs, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() != name {
+			continue
+		}
+	series:
+		for _, m := range mf.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if v, ok := labels[l.GetName()]; ok && v != l.GetValue() {
+					continue series
+				}
+			}
+			return m.GetHistogram().GetSampleCount()
+		}
+	}
+	return 0
+}
+
+func TestPhotoTimingMetrics(t *testing.T) {
+	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
+	f := cachedFrame(t, src, nil)
+	screen := map[string]string{"frame": f.Name, "result": "miss"}
+	fetch := map[string]string{"source": "folder"}
+	screens0, fetch0 := histCount(t, "photo_frame_server_photo_screen_seconds", screen), histCount(t, "photo_frame_server_photo_fetch_seconds", fetch)
+	draw0 := histCount(t, "photo_frame_server_photo_draw_seconds", nil)
+	renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
+	f.waitPrefetch()
+	if d := histCount(t, "photo_frame_server_photo_screen_seconds", screen) - screens0; d != 1 {
+		t.Errorf("screen observations rose by %d, want 1 (the request, not the prefetch)", d)
+	}
+	if d := histCount(t, "photo_frame_server_photo_fetch_seconds", fetch) - fetch0; d != 2 {
+		t.Errorf("fetch observations rose by %d, want 2 (the request and the prefetch)", d)
+	}
+	if d := histCount(t, "photo_frame_server_photo_draw_seconds", nil) - draw0; d != 2 {
+		t.Errorf("draw observations rose by %d, want 2", d)
 	}
 }

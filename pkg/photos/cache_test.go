@@ -9,6 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/directionless/photo-frame-server/pkg/metrics"
 )
 
 func testKey(s string) string {
@@ -261,5 +265,28 @@ func TestCacheShapeRoundTrip(t *testing.T) {
 	nilCache.PutShape("file:/a:1:2", image.Pt(3, 4))
 	if _, ok := nilCache.Shape("file:/a:1:2"); ok {
 		t.Error("nil cache hit")
+	}
+}
+
+func TestCacheMetrics(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), 100)
+	size := int64(len("image/jpeg\n") + len(body))
+	c := openTestCache(t, t.TempDir(), 3*size)
+	if v := testutil.ToFloat64(metrics.CacheMaxBytes); v != float64(3*size) {
+		t.Errorf("max bytes = %v, want %d", v, 3*size)
+	}
+	evicted := testutil.ToFloat64(metrics.CacheEvictions)
+	for _, k := range []string{"a", "b", "c", "d"} {
+		c.Put(testKey(k), body, "image/jpeg")
+	}
+	// The fourth Put goes over the cap and leaves 2 (see the eviction test).
+	if v := testutil.ToFloat64(metrics.CacheBytes); v != float64(2*size) {
+		t.Errorf("bytes = %v, want %d", v, 2*size)
+	}
+	if v := testutil.ToFloat64(metrics.CacheEntries); v != 2 {
+		t.Errorf("entries = %v, want 2", v)
+	}
+	if d := testutil.ToFloat64(metrics.CacheEvictions) - evicted; d != 2 {
+		t.Errorf("evictions rose by %v, want 2", d)
 	}
 }

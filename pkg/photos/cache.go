@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/directionless/photo-frame-server/pkg/metrics"
 )
 
 // tempPrefix starts the name of a file being written. One left by a crash is
@@ -96,7 +98,16 @@ func OpenCache(dir string, maxBytes int64) (*Cache, error) {
 	if err != nil {
 		return nil, err
 	}
+	metrics.CacheMaxBytes.Set(float64(maxBytes))
+	c.report()
 	return c, nil
+}
+
+// report sets the cache's size metrics. The caller holds c.mu, or is the
+// only one with c.
+func (c *Cache) report() {
+	metrics.CacheBytes.Set(float64(c.total))
+	metrics.CacheEntries.Set(float64(len(c.index)))
 }
 
 // validKey reports whether key is lowercase hex long enough to have its own
@@ -224,6 +235,7 @@ func (c *Cache) write(key string, body []byte, contentType string) error {
 	if c.max > 0 && c.total > c.max {
 		c.evict()
 	}
+	c.report()
 	return nil
 }
 
@@ -232,6 +244,7 @@ func (c *Cache) forget(key string) {
 	if e, ok := c.index[key]; ok {
 		c.total -= e.size
 		delete(c.index, key)
+		c.report()
 	}
 }
 
@@ -251,5 +264,6 @@ func (c *Cache) evict() {
 			slog.Warn("photo cache eviction failed", "err", err)
 		}
 		c.forget(k)
+		metrics.CacheEvictions.Inc()
 	}
 }
