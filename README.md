@@ -259,6 +259,16 @@ has neither until it first sends a reading.
 `photo_frame_server_secrets_rejected` is 1 while changed secrets are being
 rejected as invalid (see Config).
 
+`photo_frame_server_lost_answers_total{frame}` counts answers a frame never
+showed. The firmware keeps the ETag of the picture on its panel, so a fetch
+that comes back with the ETag of an earlier answer means the ones since were
+lost: it crashed before drawing them, the download dropped, or the display
+failed. The fetch is logged at WARN with `lost_answers=`. The server keeps
+the last 8 answers per frame in memory only, so the first fetch from each
+frame after a restart isn't checked. It is counted when the frame next
+fetches, so `increase(photo_frame_server_lost_answers_total[1h]) > 0` alerts
+on it whatever the schedule.
+
 Where the time goes, as histograms, in layers: `http_*` is every request
 by route, `frame_request_*` is time a frame spends waiting for its answer,
 and `background_*` is work no frame waits on.

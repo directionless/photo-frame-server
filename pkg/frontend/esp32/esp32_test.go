@@ -622,3 +622,44 @@ func TestFrameRequestSeconds(t *testing.T) {
 		t.Errorf("today requests rose by %d, want 1", d)
 	}
 }
+
+func TestHandlerCountsLostAnswers(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	f, _ := testFrame(t)
+	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
+	get := func(trigger, etag string) (string, string) {
+		buf.Reset()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/frame/den", nil)
+		req.Header.Set("Authorization", "Bearer sekrit")
+		req.Header.Set("X-Rotation-Trigger", trigger)
+		req.Header.Set("If-None-Match", etag)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Header().Get("ETag"), buf.String()
+	}
+	counter := metrics.LostAnswers.WithLabelValues("den")
+	before := testutil.ToFloat64(counter)
+
+	first, out := get("schedule", "")
+	if strings.Contains(out, "lost_answers") {
+		t.Errorf("first contact logged lost answers:\n%s", out)
+	}
+	second, out := get("rotate_button", first)
+	if strings.Contains(out, "lost_answers") || second == first {
+		t.Fatalf("showed answer: want a new ETag and no lost answers, got %q:\n%s", second, out)
+	}
+	// The frame never showed the second answer: it comes back with the first.
+	_, out = get("schedule", first)
+	for _, want := range []string{"level=WARN", `msg="frame fetch"`, " lost_answers=1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lost answer: log lacks %q:\n%s", want, out)
+		}
+	}
+	if got := testutil.ToFloat64(counter) - before; got != 1 {
+		t.Errorf("lost answers counted = %v, want 1", got)
+	}
+}

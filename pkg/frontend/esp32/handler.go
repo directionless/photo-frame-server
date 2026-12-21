@@ -28,6 +28,7 @@ func bearerToken(h http.Header) string {
 // Handler serves GET /frame/{name}.
 func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]string) http.Handler {
 	var warned sync.Map // frame name → size mismatch already logged
+	sent := newAnswers()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /frame/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
@@ -49,11 +50,13 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		start := time.Now()
 		checkSize(r, f, &warned)
 		wake := WakeFromHeader(r.Header)
+		ifNoneMatch := r.Header.Get("If-None-Match")
+		lost, _ := sent.lost(name, ifNoneMatch)
 		resp := s.Serve(r.Context(), f, Request{
 			Wake:        &wake,
 			Header:      r.Header,
 			Now:         time.Now(),
-			IfNoneMatch: r.Header.Get("If-None-Match"),
+			IfNoneMatch: ifNoneMatch,
 			Portrait:    r.Header.Get("X-Display-Orientation") == "portrait",
 		})
 		h := w.Header()
@@ -64,7 +67,10 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 			metrics.Battery(name, pct, pct < LowBatteryPercent)
 		}
 		metrics.Activity(metrics.Serve)
-		prev := mode.DecodeETag(r.Header.Get("If-None-Match"))
+		if lost > 0 {
+			metrics.LostAnswers.WithLabelValues(name).Add(float64(lost))
+		}
+		prev := mode.DecodeETag(ifNoneMatch)
 		if slog.Default().Enabled(r.Context(), slog.LevelDebug) {
 			slog.Debug("frame state", "frame", name, "prev", prev,
 				"next", mode.DecodeETag(resp.ETag), "config_payload", resp.ConfigPayload)
@@ -72,27 +78,35 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		// Logged once the answer is sent: sent is the body bytes the kernel
 		// took, and err says the frame went away mid-send. A frame that drops
 		// after the kernel has buffered the whole body still logs as sent.
-		var sent int
+		var n int
 		var err error
 		if resp.Status == http.StatusNotModified {
 			w.WriteHeader(http.StatusNotModified)
 		} else {
+			// Remembered even if the send fails: the frame then comes back
+			// with its older ETag, and the answer counts as lost.
+			sent.sent(name, resp.ETag)
 			h.Set("Content-Type", resp.Output.ContentType)
 			h.Set("Content-Length", strconv.Itoa(len(resp.Output.Body)))
 			if resp.ConfigPayload != "" {
 				h.Set("X-Config-Payload", resp.ConfigPayload)
 			}
-			sent, err = w.Write(resp.Output.Body)
+			n, err = w.Write(resp.Output.Body)
 		}
 		// from is what the frame showed when it woke, to what it shows now.
 		level := slog.LevelInfo
 		attrs := []any{"frame", name, "wake", wake, "from", fromScreen(prev), "to", resp.Screen,
 			"status", resp.Status, "push", resp.ConfigPayload != "", "next_wake", resp.NextWake,
-			"sent", sent, "took", time.Since(start).Round(time.Millisecond)}
+			"sent", n, "took", time.Since(start).Round(time.Millisecond)}
 		attrs = append(attrs, frameReport(r.Header)...)
 		if err != nil {
 			level = slog.LevelWarn
 			attrs = append(attrs, "err", err)
+		}
+		// The frame never showed the last lost answers: see answers.
+		if lost > 0 {
+			level = slog.LevelWarn
+			attrs = append(attrs, "lost_answers", lost)
 		}
 		slog.Log(r.Context(), level, "frame fetch", attrs...)
 	})

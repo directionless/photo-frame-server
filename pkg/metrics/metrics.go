@@ -171,6 +171,12 @@ var (
 		Name: "photo_frame_server_photo_cache_entries",
 		Help: "Entries in the disk cache of finished photo screens.",
 	})
+	// LostAnswers counts answers a frame never showed, found when its next
+	// fetch comes back with an older ETag.
+	LostAnswers = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "photo_frame_server_lost_answers_total",
+		Help: "Answers a frame never showed: its next fetch came back with the ETag of an earlier one.",
+	}, []string{"frame"})
 	CacheEvictions = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "photo_frame_server_photo_cache_evictions_total",
 		Help: "Entries the disk cache deleted to stay under its cap.",
@@ -179,7 +185,7 @@ var (
 
 func init() {
 	prometheus.MustRegister(versioncollector.NewCollector("service"), lastActivity, Wakes, PhotoErrors, PhotoCache, BatteryPercent, BatteryLow, SecretsRejected,
-		FrameRequestSeconds, FrameRequestPhotoSeconds, BackgroundPrefetchSeconds, BackgroundAlbumListSeconds, CacheBytes, CacheMaxBytes, CacheEntries, CacheEvictions, HTTPRequestDuration)
+		FrameRequestSeconds, FrameRequestPhotoSeconds, BackgroundPrefetchSeconds, BackgroundAlbumListSeconds, CacheBytes, CacheMaxBytes, CacheEntries, CacheEvictions, LostAnswers, HTTPRequestDuration)
 	// So rate() works from the start on the route that matters.
 	HTTPRequestDuration.WithLabelValues("GET /frame/{name}", http.MethodGet, "200")
 }
@@ -203,9 +209,10 @@ func Battery(frame string, percent int, low bool) {
 	BatteryLow.WithLabelValues(frame).Set(v)
 }
 
-// InitFrame creates a frame's wake, photo error and photo cache counters so
-// rate() works from the start.
+// InitFrame creates a frame's wake, photo error, photo cache and lost answer
+// counters so rate() works from the start.
 func InitFrame(frame string) {
+	LostAnswers.WithLabelValues(frame)
 	Wakes.WithLabelValues(frame, "button")
 	Wakes.WithLabelValues(frame, "timer")
 	for _, stage := range photoStages {
