@@ -25,8 +25,9 @@ import (
 // FrameType values.
 const TypeESP32PhotoFrame = "esp32-photoframe"
 
-// MaxPhotoRules leaves one rotate_cron rule for the server-chosen next wake.
-const MaxPhotoRules = cron.MaxRules - 1
+// MaxPhotoRules leaves two rotate_cron rules for the server-chosen next wake
+// and the spare after it (see mode.Desired).
+const MaxPhotoRules = cron.MaxRules - 2
 
 var frameName = regexp.MustCompile(`^[a-z0-9-]+$`)
 

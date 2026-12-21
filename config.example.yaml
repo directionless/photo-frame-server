@@ -34,7 +34,7 @@ frames:
     # calendar.
     timezone: America/New_York
     # When the photo changes, in the firmware's cron syntax
-    # (minute hour day-of-week), up to 6 rules. Hourly:
+    # (minute hour day-of-week), up to 5 rules. Hourly:
     photo_schedule: ["0 * *"]
     # Photo sources, pooled and shuffled together. Each entry is a
     # "directory" (JPEG/PNG, subfolders included) or an "icloud" link.

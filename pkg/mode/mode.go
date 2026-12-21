@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"hash/fnv"
+	"slices"
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/cron"
@@ -106,13 +107,34 @@ type Push struct {
 }
 
 // Desired is the config the frame should run in state s: the photo schedule,
-// plus an exact rule for the server-chosen next wake, if there is one.
+// plus an exact rule for each of the server-chosen next wake and the one
+// after it (see nextWakes).
 func Desired(s State, w Want, now time.Time) Push {
 	rules := append([]string(nil), w.PhotoSchedule...)
-	if t := nextWake(s, w, now); !t.IsZero() {
-		rules = append(rules, cron.ExactRule(t.In(w.Loc)))
+	for _, t := range nextWakes(s, w, now) {
+		if r := cron.ExactRule(t.In(w.Loc)); !slices.Contains(rules, r) {
+			rules = append(rules, r)
+		}
 	}
 	return Push{AutoRotate: true, Timezone: w.Timezone, RotateCron: rules}
+}
+
+// nextWakes is the server's next wake (see nextWake) and the one after it,
+// found by playing a timer wake at the first forward. The second is a spare:
+// every answer replaces the frame's schedule, so the frame only reaches it
+// when the answer at the first never took effect (it crashed before saving
+// it, or the connection dropped). Then the lost answer costs one wake, rather
+// than every server wake until the next photo time.
+func nextWakes(s State, w Want, now time.Time) []time.Time {
+	first := nextWake(s, w, now)
+	if first.IsZero() {
+		return nil
+	}
+	then := transition(s, classify(s, Timer, first, w), first, w)
+	if second := nextWake(then, w, first); second.After(first) {
+		return []time.Time{first, second}
+	}
+	return []time.Time{first}
 }
 
 // Decision is the outcome of one fetch.
@@ -160,8 +182,8 @@ type Decision struct {
 //     a pending advance as that one.
 //   - Otherwise returning to photo keeps Pos, so the photo from before the
 //     calendar comes back. Button presses never change Pos.
-//   - The next wake (see nextWake) is pushed as an exact rule after the photo
-//     schedule. The desired config is pushed when there was no prior state or
+//   - The next wake (see nextWake), and the one after it as a spare, are
+//     pushed as exact rules after the photo schedule. The desired config is pushed when there was no prior state or
 //     it differs from what was last pushed.
 func Step(prev State, wk Wake, now time.Time, w Want) Decision {
 	s := transition(prev, classify(prev, wk, now, w), now, w)

@@ -20,7 +20,10 @@ switches to a calendar when you press the frame's button:
 
 The server keeps no state. Each frame carries its own place in the cycle in the
 ETag it sends back, and the server pushes the frame's timezone and wake
-schedule to it, so the next fetch happens when the server expects.
+schedule to it, so the next fetch happens when the server expects. The
+schedule carries the wake after the next one too, as a spare: a frame that
+crashes or drops the connection before it takes in an answer misses one wake,
+not every wake until its next photo time.
 
 Design: [docs/superpowers/specs/2026-11-29-frame-server-design.md](docs/superpowers/specs/2026-11-29-frame-server-design.md).
 
@@ -139,7 +142,7 @@ with the old values until the secret is fixed. Secret files the config
 doesn't refer to are never read, so adding one doesn't restart anything.
 
 - `photo_schedule`: when the photo changes, in the firmware's cron syntax
-  (`minute hour day-of-week`), up to 6 rules. `["0 * *"]` is hourly,
+  (`minute hour day-of-week`), up to 5 rules. `["0 * *"]` is hourly,
   `["0 7 *"]` daily at 7:00, `["0 7-22 *"]` hourly during the day.
 - `photos`: a list of sources, pooled and shuffled together. Each entry has
   exactly one of:

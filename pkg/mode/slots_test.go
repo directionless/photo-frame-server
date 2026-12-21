@@ -34,7 +34,7 @@ func TestSlotStarts(t *testing.T) {
 	if d.State.Mode != Today || !d.State.Slot {
 		t.Fatalf("state = %+v", d.State)
 	}
-	pushes(t, d, "0 4 *", "45 6 1")
+	pushes(t, d, "0 4 *", "45 6 1", "0 7 1")
 }
 
 func TestSlotLateWake(t *testing.T) {
@@ -44,7 +44,7 @@ func TestSlotLateWake(t *testing.T) {
 	if d.State.Mode != Today || !d.State.Slot {
 		t.Fatalf("state = %+v", d.State)
 	}
-	pushes(t, d, "0 4 *", "15 7 1")
+	pushes(t, d, "0 4 *", "15 7 1", "30 7 1")
 }
 
 func TestSlotRefreshThenEnd(t *testing.T) {
@@ -54,13 +54,13 @@ func TestSlotRefreshThenEnd(t *testing.T) {
 	if d.State.Mode != Today || !d.State.Slot {
 		t.Fatalf("at 08:15: %+v", d.State)
 	}
-	pushes(t, d, "0 4 *", "30 8 1")
+	pushes(t, d, "0 4 *", "30 8 1", "30 6 2")
 
 	d = Step(d.State, Timer, mon(8, 30, 0), w)
 	if d.State.Mode != Photo || d.State.Slot {
 		t.Fatalf("at 08:30: %+v", d.State)
 	}
-	pushes(t, d, "0 4 *", "30 6 2")
+	pushes(t, d, "0 4 *", "30 6 2", "45 6 2")
 }
 
 func TestSlotPressFlips(t *testing.T) {
@@ -70,12 +70,12 @@ func TestSlotPressFlips(t *testing.T) {
 	if d.State.Mode != Week || !d.State.Slot || !d.State.TimeoutAt.IsZero() || !d.State.Pending {
 		t.Fatalf("after 1st press: %+v", d.State)
 	}
-	pushes(t, d, "0 4 *", "30 8 1") // week: no redraw, wake at the slot's end
+	pushes(t, d, "0 4 *", "30 8 1", "30 6 2") // week: no redraw, wake at the slot's end
 	d = Step(d.State, Button, mon(7, 1, 0), w)
 	if d.State.Mode != Today || !d.State.Slot || !d.State.TimeoutAt.IsZero() || !d.State.Pending {
 		t.Fatalf("after 2nd press: %+v", d.State)
 	}
-	pushes(t, d, "0 4 *", "15 7 1") // today: next quarter-hour redraw
+	pushes(t, d, "0 4 *", "15 7 1", "30 7 1") // today: next quarter-hour redraw
 	d = Step(d.State, Timer, mon(8, 30, 0), w)
 	if d.State.Mode != Photo || d.State.Slot || d.State.Pending || d.State.Pos != 1 {
 		t.Errorf("at slot end: %+v", d.State)
@@ -113,8 +113,8 @@ func TestPressBeforeSlot(t *testing.T) {
 	if d.Push != nil {
 		t.Errorf("push = %+v, want none", *d.Push)
 	}
-	if got := Desired(d.State, w, mon(6, 28, 10)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 6 1"}) {
-		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 6 1\"]", got)
+	if got := Desired(d.State, w, mon(6, 28, 10)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 6 1", "45 6 1"}) {
+		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 6 1\" \"45 6 1\"]", got)
 	}
 
 	d = Step(d.State, Timer, mon(6, 30, 0), w)
@@ -175,7 +175,7 @@ func TestNextStartAcrossWeekend(t *testing.T) {
 	if d.State.Mode != Photo || d.State.Slot {
 		t.Fatalf("state = %+v", d.State)
 	}
-	pushes(t, d, "0 4 *", "30 6 1")
+	pushes(t, d, "0 4 *", "30 6 1", "45 6 1")
 }
 
 func TestSlotDST(t *testing.T) {
@@ -259,8 +259,8 @@ func TestPressToPhotoJustBeforeSlot(t *testing.T) {
 	if d.State.Mode != Photo || d.State.Slot {
 		t.Fatalf("after press: %+v", d.State)
 	}
-	if got := Desired(d.State, w, mon(6, 29, 50)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 6 1"}) {
-		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 6 1\"]", got)
+	if got := Desired(d.State, w, mon(6, 29, 50)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 6 1", "45 6 1"}) {
+		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 6 1\" \"45 6 1\"]", got)
 	}
 	d = Step(d.State, Timer, mon(6, 30, 0), w)
 	if d.State.Mode != Today || !d.State.Slot {
@@ -280,8 +280,8 @@ func TestPressAfterEarlySlotStartFlips(t *testing.T) {
 		t.Fatalf("after press: %+v", d.State)
 	}
 	got := Desired(d.State, w, mon(6, 29, 58)).RotateCron
-	if len(got) == 0 || got[len(got)-1] != "30 8 1" {
-		t.Errorf("desired rotate_cron = %q, want last \"30 8 1\"", got)
+	if len(got) < 2 || got[1] != "30 8 1" {
+		t.Errorf("desired rotate_cron = %q, want next wake \"30 8 1\"", got)
 	}
 }
 
@@ -316,8 +316,8 @@ func TestPressInLastSecondsOfSlotFlips(t *testing.T) {
 		t.Fatalf("press 15 s before slot end: %+v", d.State)
 	}
 	// Still wakes at the slot's end.
-	if got := Desired(d.State, w, mon(8, 29, 45)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 8 1"}) {
-		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 8 1\"]", got)
+	if got := Desired(d.State, w, mon(8, 29, 45)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 8 1", "30 6 2"}) {
+		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 8 1\" \"30 6 2\"]", got)
 	}
 }
 
@@ -330,7 +330,55 @@ func TestWeekSlotFlippedToTodayNoRedraw(t *testing.T) {
 		t.Fatalf("after press: %+v", d.State)
 	}
 	// No quarter-hour redraw: it would turn the window back to week.
-	if got := Desired(d.State, w, mon(7, 14, 20)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 8 1"}) {
-		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 8 1\"]", got)
+	if got := Desired(d.State, w, mon(7, 14, 20)).RotateCron; !slices.Equal(got, []string{"0 4 *", "30 8 1", "30 6 2"}) {
+		t.Errorf("desired rotate_cron = %q, want [\"0 4 *\" \"30 8 1\" \"30 6 2\"]", got)
 	}
+}
+
+// The 04:00 push carries both the slot start and the redraw after it, so a
+// frame whose 06:30 answer never takes effect (it crashed before saving it,
+// say) still has 06:45 to wake for.
+func TestSecondWakeIsPushed(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Photo, TicksThrough: mon(0, 0, 0)}, w, mon(0, 0, 0))
+	d := Step(s, Timer, mon(4, 0, 0), w)
+	if got, want := Desired(d.State, w, mon(4, 0, 0)).RotateCron, []string{"0 4 *", "30 6 1", "45 6 1"}; !slices.Equal(got, want) {
+		t.Errorf("rotate_cron = %q, want %q", got, want)
+	}
+}
+
+func TestLostAnswerCostsOneWake(t *testing.T) {
+	w := slotWant()
+	at4 := Step(settled(State{Mode: Photo, TicksThrough: mon(0, 0, 0)}, w, mon(0, 0, 0)), Timer, mon(4, 0, 0), w)
+	// The 06:30 answer is lost: the frame keeps its 04:00 state and schedule,
+	// and wakes next on the spare rule.
+	sched, err := cron.Parse(Desired(at4.State, w, mon(4, 0, 0)).RotateCron)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := sched.Next(mon(6, 30, 0))
+	if !next.Equal(mon(6, 45, 0)) {
+		t.Fatalf("after a lost 06:30 answer the frame wakes at %v, want 06:45", next)
+	}
+	d := Step(at4.State, Timer, next, w)
+	if d.State.Mode != Today || !d.State.Slot {
+		t.Errorf("at 06:45: %+v", d.State)
+	}
+	pushes(t, d, "0 4 *", "0 7 1", "15 7 1")
+}
+
+// After the slot's last wake, the spare is the next day's start's redraw.
+func TestSecondWakeAfterSlotEnd(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(8, 15, 0))
+	d := Step(s, Timer, mon(8, 30, 0), w)
+	pushes(t, d, "0 4 *", "30 6 2", "45 6 2")
+}
+
+// A pressed calendar's spare is whatever follows its timeout.
+func TestSecondWakeAfterTimeout(t *testing.T) {
+	w := slotWant()
+	s := settled(State{Mode: Photo, TicksThrough: mon(4, 0, 0)}, w, mon(4, 0, 0))
+	d := Step(s, Button, mon(10, 0, 0), w)
+	pushes(t, d, "0 4 *", "5 10 1", "30 6 2")
 }

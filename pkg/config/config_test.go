@@ -117,7 +117,7 @@ func TestLoadErrors(t *testing.T) {
 		{"icloud new style empty token", "www.icloud.com/sharedalbum/#B0aGWZuqDGy2Jn", "photos.icloud.com/shared/album/", "photos[2]"},
 		{"no timezone", "timezone: America/New_York", "", "timezone"},
 		{"bad timezone", "timezone: America/New_York", "timezone: Mars/Olympus", "timezone"},
-		{"too many rules", `photo_schedule: ["0 * *"]`, `photo_schedule: ["0 * *","1 * *","2 * *","3 * *","4 * *","5 * *","6 * *"]`, "photo_schedule"},
+		{"too many rules", `photo_schedule: ["0 * *"]`, `photo_schedule: ["0 * *","1 * *","2 * *","3 * *","4 * *","5 * *"]`, "photo_schedule"},
 		{"bad rule", `photo_schedule: ["0 * *"]`, `photo_schedule: ["61 * *"]`, "photo_schedule"},
 		{"no rules", `photo_schedule: ["0 * *"]`, "", "photo_schedule"},
 		{"no token", "token: t", "", "token"},
