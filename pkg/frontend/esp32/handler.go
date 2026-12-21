@@ -33,10 +33,16 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		name := r.PathValue("name")
 		f, ok := frames[name]
 		if !ok {
+			logRejected(r, name, http.StatusNotFound, "unknown frame")
 			http.NotFound(w, r)
 			return
 		}
-		if tok := bearerToken(r.Header); tok == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(tokens[name])) != 1 {
+		if tok := bearerToken(r.Header); tok == "" {
+			logRejected(r, name, http.StatusUnauthorized, "no token")
+			http.Error(w, "bad or missing access token", http.StatusUnauthorized)
+			return
+		} else if subtle.ConstantTimeCompare([]byte(tok), []byte(tokens[name])) != 1 {
+			logRejected(r, name, http.StatusUnauthorized, "wrong token")
 			http.Error(w, "bad or missing access token", http.StatusUnauthorized)
 			return
 		}
@@ -63,22 +69,55 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 			slog.Debug("frame state", "frame", name, "prev", prev,
 				"next", mode.DecodeETag(resp.ETag), "config_payload", resp.ConfigPayload)
 		}
-		// from is what the frame showed when it woke, to what it shows now.
-		slog.Info("frame fetch", "frame", name, "wake", wake, "from", fromScreen(prev), "to", resp.Screen,
-			"status", resp.Status, "push", resp.ConfigPayload != "", "next_wake", resp.NextWake,
-			"took", time.Since(start).Round(time.Millisecond))
+		// Logged once the answer is sent: sent is the body bytes the kernel
+		// took, and err says the frame went away mid-send. A frame that drops
+		// after the kernel has buffered the whole body still logs as sent.
+		var sent int
+		var err error
 		if resp.Status == http.StatusNotModified {
 			w.WriteHeader(http.StatusNotModified)
-			return
+		} else {
+			h.Set("Content-Type", resp.Output.ContentType)
+			h.Set("Content-Length", strconv.Itoa(len(resp.Output.Body)))
+			if resp.ConfigPayload != "" {
+				h.Set("X-Config-Payload", resp.ConfigPayload)
+			}
+			sent, err = w.Write(resp.Output.Body)
 		}
-		h.Set("Content-Type", resp.Output.ContentType)
-		h.Set("Content-Length", strconv.Itoa(len(resp.Output.Body)))
-		if resp.ConfigPayload != "" {
-			h.Set("X-Config-Payload", resp.ConfigPayload)
+		// from is what the frame showed when it woke, to what it shows now.
+		level := slog.LevelInfo
+		attrs := []any{"frame", name, "wake", wake, "from", fromScreen(prev), "to", resp.Screen,
+			"status", resp.Status, "push", resp.ConfigPayload != "", "next_wake", resp.NextWake,
+			"sent", sent, "took", time.Since(start).Round(time.Millisecond)}
+		attrs = append(attrs, frameReport(r.Header)...)
+		if err != nil {
+			level = slog.LevelWarn
+			attrs = append(attrs, "err", err)
 		}
-		w.Write(resp.Output.Body)
+		slog.Log(r.Context(), level, "frame fetch", attrs...)
 	})
 	return mux
+}
+
+// logRejected logs a fetch turned away before it reached the mode machine: a
+// frame with a stale token after a secret rotation shows up here. The token
+// itself is never logged.
+func logRejected(r *http.Request, name string, status int, reason string) {
+	attrs := append([]any{"frame", name, "status", status, "reason", reason}, frameReport(r.Header)...)
+	slog.Warn("frame fetch rejected", attrs...)
+}
+
+// frameReport is what the frame says about itself, for its log lines: its
+// battery and firmware version, each left out when the frame didn't send it.
+func frameReport(h http.Header) []any {
+	var attrs []any
+	if pct, ok := Battery(h); ok {
+		attrs = append(attrs, "battery", pct)
+	}
+	if v := h.Get("X-Firmware-Version"); v != "" {
+		attrs = append(attrs, "firmware", v)
+	}
+	return attrs
 }
 
 // fromScreen names the screen the frame showed before this fetch, from its

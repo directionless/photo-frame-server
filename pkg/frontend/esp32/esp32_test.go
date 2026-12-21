@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"log/slog"
@@ -357,6 +359,124 @@ func TestHandlerLogsTransition(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "screen=") {
 		t.Errorf("log still has screen=:\n%s", buf.String())
+	}
+}
+
+// brokenWriter is a client that went away mid-response: the headers go out,
+// the body doesn't.
+type brokenWriter struct{ *httptest.ResponseRecorder }
+
+func (w brokenWriter) Write(p []byte) (int, error) {
+	return 0, errors.New("write: broken pipe")
+}
+
+func TestHandlerLogsSend(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	f, _ := testFrame(t)
+	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
+	get := func(w http.ResponseWriter) string {
+		buf.Reset()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/frame/den", nil)
+		req.Header.Set("Authorization", "Bearer sekrit")
+		req.Header.Set("X-Rotation-Trigger", "schedule")
+		h.ServeHTTP(w, req)
+		return buf.String()
+	}
+
+	rec := httptest.NewRecorder()
+	out := get(rec)
+	if want := fmt.Sprintf(" sent=%d ", rec.Body.Len()); !strings.Contains(out, want) {
+		t.Errorf("sent fetch: log lacks %q:\n%s", want, out)
+	}
+	if !strings.Contains(out, "level=INFO") || strings.Contains(out, "err=") {
+		t.Errorf("sent fetch: want INFO without err=:\n%s", out)
+	}
+
+	out = get(brokenWriter{httptest.NewRecorder()})
+	for _, want := range []string{"level=WARN", `msg="frame fetch"`, " sent=0 ", `err="write: broken pipe"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("failed send: log lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestHandlerLogsFrameReport(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	f, _ := testFrame(t)
+	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
+	get := func(headers map[string]string) string {
+		buf.Reset()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/frame/den", nil)
+		req.Header.Set("Authorization", "Bearer sekrit")
+		req.Header.Set("X-Rotation-Trigger", "schedule")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return buf.String()
+	}
+
+	out := get(map[string]string{"X-Battery-Percentage": "37", "X-Firmware-Version": "dev-c23bbed"})
+	for _, want := range []string{" battery=37 ", " firmware=dev-c23bbed\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q:\n%s", want, out)
+		}
+	}
+	// A frame that sends neither (or an unreadable battery) gets neither.
+	out = get(map[string]string{"X-Battery-Percentage": "lots"})
+	for _, unwanted := range []string{"battery=", "firmware="} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("log has %q:\n%s", unwanted, out)
+		}
+	}
+}
+
+func TestHandlerLogsRejected(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	f, _ := testFrame(t)
+	h := Handler(&Server{}, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
+	get := func(path, auth string) string {
+		buf.Reset()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		req.Header.Set("X-Firmware-Version", "v2.25.0")
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return buf.String()
+	}
+	for _, c := range []struct {
+		name, path, auth string
+		want             []string
+	}{
+		{"wrong token", "/frame/den", "Bearer wrong",
+			[]string{"level=WARN", `msg="frame fetch rejected"`, "frame=den", "status=401", `reason="wrong token"`, "firmware=v2.25.0"}},
+		{"no token", "/frame/den", "",
+			[]string{"level=WARN", "frame=den", "status=401", `reason="no token"`}},
+		{"unknown frame", "/frame/attic", "Bearer sekrit",
+			[]string{"level=WARN", "frame=attic", "status=404", `reason="unknown frame"`}},
+	} {
+		out := get(c.path, c.auth)
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: log lacks %q:\n%s", c.name, w, out)
+			}
+		}
+		if strings.Contains(out, "Bearer") || strings.Contains(out, "sekrit") {
+			t.Errorf("%s: log has the token:\n%s", c.name, out)
+		}
 	}
 }
 
