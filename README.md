@@ -101,6 +101,11 @@ A few details the diagram leaves out:
   ([aitjcize/esp32-photoframe#171](https://github.com/aitjcize/esp32-photoframe/pull/171)).
   Stock firmware works for photos, but its button can't change modes.
 
+  Firmware that sends `X-Config-Format: 2` (v2.26.0 and later) refuses a
+  pushed `rotate_cron`, so it gets its rules as `rotate_schedules`, under the
+  schedule id it sends in `X-Rotation-Schedule`. That push replaces the
+  frame's schedule list with that one schedule.
+
 ## Setting up a frame
 
 In the frame's web UI:

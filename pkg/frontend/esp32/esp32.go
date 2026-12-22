@@ -98,10 +98,7 @@ func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Respons
 		resp.NextWake = sched.Next(r.Now.In(f.Loc))
 	}
 	if d.Push != nil {
-		b, _ := json.Marshal(struct {
-			Config *mode.Push `json:"config"`
-		}{d.Push})
-		resp.ConfigPayload = string(b)
+		resp.ConfigPayload = configPayload(d.Push, r.Header)
 	}
 	if wake == mode.Timer && d.Push == nil && resp.ETag == r.IfNoneMatch {
 		resp.Status = http.StatusNotModified
@@ -109,4 +106,52 @@ func (s *Server) Serve(ctx context.Context, f *screens.Frame, r Request) Respons
 	}
 	metrics.FrameRequestSeconds.WithLabelValues(f.Name, resp.Screen.String()).Observe(time.Since(start).Seconds())
 	return resp
+}
+
+// schedule is one entry of rotate_schedules. The frame matches it by ID and
+// keeps every field a push leaves out (URL, token, manage_config).
+type schedule struct {
+	ID   string   `json:"id"`
+	Cron []string `json:"cron"`
+}
+
+// configPayload is the X-Config-Payload for p, in the form the frame takes.
+// A frame sending X-Config-Format 2 or later keeps its schedules in
+// rotate_schedules and refuses a pushed rotate_cron, so it gets its rules as
+// the schedule named by X-Rotation-Schedule, the one it fetched for. That
+// replaces the frame's list with this one schedule. Without a valid id the
+// rules are left out: an unknown id would make a new schedule from defaults.
+// Older firmware gets rotate_cron.
+func configPayload(p *mode.Push, h http.Header) string {
+	type v2 struct {
+		AutoRotate bool       `json:"auto_rotate"`
+		Timezone   string     `json:"timezone"`
+		Schedules  []schedule `json:"rotate_schedules,omitempty"`
+	}
+	var config any = p
+	if f, err := strconv.Atoi(strings.TrimSpace(h.Get("X-Config-Format"))); err == nil && f >= 2 {
+		c := v2{AutoRotate: p.AutoRotate, Timezone: p.Timezone}
+		if id := h.Get("X-Rotation-Schedule"); scheduleID(id) {
+			c.Schedules = []schedule{{ID: id, Cron: p.RotateCron}}
+		}
+		config = c
+	}
+	b, _ := json.Marshal(struct { // strings and bools: cannot fail
+		Config any `json:"config"`
+	}{config})
+	return string(b)
+}
+
+// scheduleID reports whether id is a schedule id as the firmware makes them:
+// 8 lowercase hex digits.
+func scheduleID(id string) bool {
+	if len(id) != 8 {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

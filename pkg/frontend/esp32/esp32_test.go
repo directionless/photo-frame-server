@@ -663,3 +663,38 @@ func TestHandlerCountsLostAnswers(t *testing.T) {
 		t.Errorf("lost answers counted = %v, want 1", got)
 	}
 }
+
+func TestConfigPayloadFormat(t *testing.T) {
+	p := &mode.Push{AutoRotate: true, Timezone: "EST5EDT", RotateCron: []string{"1 3,17 *", "45 6 2"}}
+	h := func(kv ...string) http.Header {
+		h := http.Header{}
+		for i := 0; i < len(kv); i += 2 {
+			h.Set(kv[i], kv[i+1])
+		}
+		return h
+	}
+	cases := []struct {
+		name   string
+		header http.Header
+		want   string
+	}{
+		{"older firmware", h(),
+			`{"config":{"auto_rotate":true,"timezone":"EST5EDT","rotate_cron":["1 3,17 *","45 6 2"]}}`},
+		{"format 2", h("X-Config-Format", "2", "X-Rotation-Schedule", "00000000"),
+			`{"config":{"auto_rotate":true,"timezone":"EST5EDT","rotate_schedules":[{"id":"00000000","cron":["1 3,17 *","45 6 2"]}]}}`},
+		{"a later format", h("X-Config-Format", "3", "X-Rotation-Schedule", "0a1b2c3d"),
+			`{"config":{"auto_rotate":true,"timezone":"EST5EDT","rotate_schedules":[{"id":"0a1b2c3d","cron":["1 3,17 *","45 6 2"]}]}}`},
+		// Without its id the frame would make a new schedule from defaults
+		{"format 2, no schedule", h("X-Config-Format", "2"),
+			`{"config":{"auto_rotate":true,"timezone":"EST5EDT"}}`},
+		{"format 2, bad schedule", h("X-Config-Format", "2", "X-Rotation-Schedule", "XYZ"),
+			`{"config":{"auto_rotate":true,"timezone":"EST5EDT"}}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := configPayload(p, c.header); got != c.want {
+				t.Errorf("\n got %s\nwant %s", got, c.want)
+			}
+		})
+	}
+}
