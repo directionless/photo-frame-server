@@ -2,10 +2,8 @@ package photos
 
 import (
 	"context"
-	"hash/fnv"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -41,13 +39,11 @@ func (p *Pool) String() string {
 
 // List returns every source's photos, in source order and sorted by name
 // within a source, with later photos of an already-listed fingerprint
-// dropped. hash identifies the list: it changes when any source's photos do.
-// failed is true when some source's listing errored; a source that errors
+// dropped. failed is true when some source's listing errored; a source that errors
 // still contributes whatever photos it returned.
-func (p *Pool) List(ctx context.Context) (photos []Photo, hash uint32, failed bool) {
+func (p *Pool) List(ctx context.Context) (photos []Photo, failed bool) {
 	seen := map[string]bool{}
-	h := fnv.New32a()
-	for i, s := range p.sources {
+	for _, s := range p.sources {
 		list, err := s.List(ctx)
 		if err != nil {
 			slog.Warn("photo source unavailable", "source", s.String(), "err", err)
@@ -60,8 +56,7 @@ func (p *Pool) List(ctx context.Context) (photos []Photo, hash uint32, failed bo
 			}
 			seen[ph.Fingerprint] = true
 			photos = append(photos, ph)
-			h.Write([]byte(strconv.Itoa(i) + "\x00" + ph.Name + "\x00" + strconv.Itoa(ph.Size.X) + "x" + strconv.Itoa(ph.Size.Y) + "\n"))
 		}
 	}
-	return photos, h.Sum32(), failed
+	return photos, failed
 }

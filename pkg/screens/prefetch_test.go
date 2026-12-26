@@ -84,7 +84,7 @@ func TestPrefetchServesNextPhoto(t *testing.T) {
 	st.Advance = true
 	out, _ := renderState(f, st)
 	f.waitPrefetch() // the prefetch of the third screen
-	list, _ := photoListing(t, src)
+	list := photoListing(t, src)
 	var want []string
 	for _, sc := range photos.Next(list, photos.Cursor{Seed: st.Seed}, landscape, photos.MisfitCrop, 3) {
 		want = append(want, sc.Photos[0].Name)
@@ -120,8 +120,8 @@ func TestPrefetchUnusedWhenAlbumEditChangesNext(t *testing.T) {
 	// Find a seed where an added photo ranks between the first screen and
 	// the prefetched one, so the added photo is next and using the prefetch
 	// would show.
-	l1, _ := photoListing(t, src)
-	l2, _ := photoListing(t, newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg", "d.jpg"))
+	l1 := photoListing(t, src)
+	l2 := photoListing(t, newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg", "d.jpg"))
 	var seed uint32
 	for seed = 1; ; seed++ {
 		if seed > 1000 {
@@ -153,13 +153,13 @@ func TestPrefetchUnusedWhenAlbumEditChangesNext(t *testing.T) {
 }
 
 // photoListing is src's listing through a pool, as renderPhoto sees it.
-func photoListing(t *testing.T, src photos.Source) ([]photos.Photo, uint32) {
+func photoListing(t *testing.T, src photos.Source) []photos.Photo {
 	t.Helper()
-	list, h, failed := photos.NewPool(src).List(context.Background())
+	list, failed := photos.NewPool(src).List(context.Background())
 	if failed {
 		t.Fatal("listing failed")
 	}
-	return list, h
+	return list
 }
 
 func TestPrefetchFailureLeavesSlotEmpty(t *testing.T) {
@@ -225,7 +225,7 @@ func TestPrefetchFillsDiskCache(t *testing.T) {
 	f := cachedFrame(t, src, cache)
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	f.waitPrefetch()
-	list, _ := photoListing(t, src)
+	list := photoListing(t, src)
 	next := photos.Next(list, cursorOf(st), landscape, photos.MisfitCrop, 1)[0]
 	if _, _, ok := cache.Get(cacheKey(next, landscape, "")); !ok {
 		t.Errorf("prefetched %v is not in the disk cache", screenNames(next))
@@ -277,7 +277,7 @@ func TestRequestWaitsForItsPrefetch(t *testing.T) {
 	if out.ContentType != "image/jpeg" {
 		t.Errorf("content type %q, want the photo", out.ContentType)
 	}
-	list, _ := photoListing(t, src)
+	list := photoListing(t, src)
 	want := photos.Next(list, photos.Cursor{Seed: st.Seed}, landscape, photos.MisfitCrop, 2)[1].Photos[0].Name
 	n := 0
 	for _, name := range src.opens() {
@@ -307,7 +307,7 @@ func TestPrefetchQueuedWhileBusy(t *testing.T) {
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	<-started
 	// A screen that isn't being prefetched, while one is.
-	list, _ := photoListing(t, src)
+	list := photoListing(t, src)
 	st = withCursor(st, photos.Next(list, cursorOf(st), landscape, photos.MisfitCrop, 4)[3].After)
 	st.Advance = true
 	_, st = renderState(f, st)
@@ -325,7 +325,7 @@ func TestPrefetchTwoAheadWithDiskCache(t *testing.T) {
 	f := cachedFrame(t, src, cache)
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	f.waitPrefetch()
-	list, _ := photoListing(t, src)
+	list := photoListing(t, src)
 	next := photos.Next(list, cursorOf(st), landscape, photos.MisfitCrop, prefetchAhead)
 	if len(next) != prefetchAhead {
 		t.Fatalf("%d screens ahead, want %d", len(next), prefetchAhead)

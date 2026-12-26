@@ -58,7 +58,7 @@ func TestBatteryBarNotCached(t *testing.T) {
 	if src.opens.Load() != 1 {
 		t.Errorf("source opened %d times, want 1 (second render from cache)", src.opens.Load())
 	}
-	list, _ := photoListing(t, src)
+	list := photoListing(t, src)
 	key := cacheKey(single(list[0]), landscape, f.renderOptions())
 	body, _, ok := cache.Get(key)
 	if !ok || !bytes.Equal(body, fine.Body) {

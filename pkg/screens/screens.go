@@ -95,7 +95,7 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 	defer cancel()
 	advance := st.Advance
 	st.Advance = false
-	list, _, failed := f.Photos.List(ctx)
+	list, failed := f.Photos.List(ctx)
 	listTook := time.Since(start)
 	metrics.FrameRequestPhotoSeconds.WithLabelValues(f.Name, metrics.TimingList).Observe(listTook.Seconds())
 	if failed {

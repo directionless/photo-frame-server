@@ -76,14 +76,14 @@ func newFrame(t *testing.T, dir string, cal *calendar.Source) *Frame {
 	return f
 }
 
-// listing returns a fresh pool's photos and hash for dir.
-func listing(t *testing.T, dir string) ([]photos.Photo, uint32) {
+// listing returns a fresh pool's photos for dir.
+func listing(t *testing.T, dir string) []photos.Photo {
 	t.Helper()
-	list, h, failed := photos.NewPool(photos.NewFolder(dir)).List(context.Background())
+	list, failed := photos.NewPool(photos.NewFolder(dir)).List(context.Background())
 	if failed {
 		t.Fatalf("listing %s failed", dir)
 	}
-	return list, h
+	return list
 }
 
 func decodeJPEG(t *testing.T, b []byte) image.Image {
@@ -182,7 +182,7 @@ func TestRenderSkipsBadPhoto(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFrame(t, dir, nil)
-	list, _ := listing(t, dir)
+	list := listing(t, dir)
 	// Find a seed whose first screen is the bad file.
 	var st mode.State
 	for seed := uint32(1); ; seed++ {
@@ -267,7 +267,7 @@ func TestRenderAlbumEditKeepsPass(t *testing.T) {
 	if st2.Seed != st1.Seed || st2.Fit <= st1.Fit {
 		t.Errorf("after adding a photo: %+v, was %+v; want the same pass, further on", st2, st1)
 	}
-	list, _ := listing(t, dir)
+	list := listing(t, dir)
 	first, _ := photos.Current(list, cursorOf(st1), landscape, f.Misfit)
 	second, _ := photos.Current(list, cursorOf(st2), landscape, f.Misfit)
 	if first.Photos[0].Name == second.Photos[0].Name || out2.ContentType != "image/jpeg" {
@@ -279,7 +279,7 @@ func TestRenderReshowDeletedPhoto(t *testing.T) {
 	dir := photoDir(t, "a.jpg", "b.jpg", "c.jpg")
 	f := newFrame(t, dir, nil)
 	_, st1 := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 9, Valid: true}, at(14, 0), false, false)
-	list, _ := listing(t, dir)
+	list := listing(t, dir)
 	shown, ok := photos.Current(list, cursorOf(st1), landscape, f.Misfit)
 	if !ok {
 		t.Fatal("no current screen after the first render")
@@ -291,7 +291,7 @@ func TestRenderReshowDeletedPhoto(t *testing.T) {
 	if out.ContentType != "image/jpeg" {
 		t.Fatalf("content type %q, want a photo, not \"No photos\"", out.ContentType)
 	}
-	list, _ = listing(t, dir)
+	list = listing(t, dir)
 	now, ok := photos.Current(list, cursorOf(st2), landscape, f.Misfit)
 	if !ok || now.Photos[0].Name == shown.Photos[0].Name || st2.Seed != st1.Seed {
 		t.Errorf("after deleting %s: showing %v (seed %08x, was %08x)", shown.Photos[0].Name, screenNames(now), st2.Seed, st1.Seed)
@@ -654,7 +654,7 @@ func pairFrame(t *testing.T, w, h int, portrait bool) (Output, color.RGBA, color
 	f := newFrame(t, dir, nil)
 	f.Misfit = photos.MisfitPair
 	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 1, Valid: true}, at(14, 0), portrait, false)
-	list, _ := listing(t, dir)
+	list := listing(t, dir)
 	size := image.Pt(800, 480)
 	if portrait {
 		size = image.Pt(480, 800)
@@ -726,7 +726,7 @@ func TestRenderReshowsWithoutAdvance(t *testing.T) {
 	dir := writeFiles(t, files)
 	f := newFrame(t, dir, nil)
 	f.Misfit = photos.MisfitPair
-	list, _ := listing(t, dir)
+	list := listing(t, dir)
 	size := image.Pt(800, 480)
 	// Re-show both kinds of screen: a pair (found from the misfit cursor and
 	// the misfit below it) and a single photo.
@@ -775,7 +775,7 @@ func TestRenderFirstContact(t *testing.T) {
 	dir := photoDir(t, "a.jpg", "b.jpg", "c.jpg")
 	f := newFrame(t, dir, nil)
 	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 5, Valid: true}, at(14, 0), false, false)
-	list, _ := listing(t, dir)
+	list := listing(t, dir)
 	want := photos.Next(list, photos.Cursor{Seed: 5}, landscape, photos.MisfitCrop, 1)[0]
 	if out.ContentType != "image/jpeg" || cursorOf(st) != want.After {
 		t.Errorf("first contact: %s, cursor %+v; want %v at %+v", out.ContentType, cursorOf(st), screenNames(want), want.After)
@@ -807,7 +807,7 @@ func TestRenderPairFailedPhotoSkipsPair(t *testing.T) {
 	})
 	f := newFrame(t, dir, nil)
 	f.Misfit = photos.MisfitPair
-	list, _ := listing(t, dir)
+	list := listing(t, dir)
 	size := image.Pt(800, 480)
 	var st mode.State
 	var screens []photos.Screen

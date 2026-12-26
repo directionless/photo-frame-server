@@ -523,7 +523,7 @@ func TestSlotViaServe(t *testing.T) {
 		t.Fatalf("slot end: %d %v", end.Status, end.Screen)
 	}
 	// One advance for the two photo times, applied at the end.
-	list, _, _ := f.Photos.List(ctx)
+	list, _ := f.Photos.List(ctx)
 	want := photos.Next(list, photos.Cursor{Seed: st0.Seed, Fit: st0.Fit, Misfit: st0.Misfit, LastMisfit: st0.LastMisfit},
 		f.Device.Size, f.Misfit, 1)[0].After
 	if got := mode.DecodeETag(end.ETag); got.Seed != want.Seed || got.Fit != want.Fit || got.Misfit != want.Misfit {

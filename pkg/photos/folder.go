@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -175,28 +174,6 @@ func (f *Folder) List(context.Context) ([]Photo, error) {
 	f.photos, f.listed, f.sizes = photos, time.Now(), sizes
 	metrics.Activity(metrics.PhotoList)
 	return photos, nil
-}
-
-// Pick returns photos in the order to try for position pos: the chosen photo
-// first, then the rest of its shuffle, so the caller can fall back when one
-// won't open or decode. Each run of len(photos) positions is one shuffle
-// (seeded by seed and the run number), so every photo shows once before any
-// repeats.
-func Pick(photos []Photo, seed, pos uint32) []Photo {
-	n := len(photos)
-	if n == 0 {
-		return nil
-	}
-	gen := uint64(pos) / uint64(n)
-	// A repeatable shuffle from the seed, not a secret: math/rand is right.
-	perm := rand.New( //nolint:gosec // see above
-		rand.NewPCG(mix(uint64(seed)), mix(gen^0x9e3779b97f4a7c15))).Perm(n)
-	start := int(uint64(pos) % uint64(n)) //nolint:gosec // less than n, an int
-	out := make([]Photo, n)
-	for i := range out {
-		out[i] = photos[perm[(start+i)%n]]
-	}
-	return out
 }
 
 // mix is splitmix64's finalizer: it spreads small, adjacent seeds apart so

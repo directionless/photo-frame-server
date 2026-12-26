@@ -108,14 +108,6 @@ func photoNames(ps []Photo) []string {
 	return out
 }
 
-func names(n int) []Photo {
-	var out []Photo
-	for i := 0; i < n; i++ {
-		out = append(out, Photo{Name: "p" + strconv.Itoa(i) + ".jpg"})
-	}
-	return out
-}
-
 func TestFolderPhotos(t *testing.T) {
 	dir := t.TempDir()
 	body := jpegWithOrientation(t, 4, 4, 0, nil)
@@ -170,59 +162,6 @@ func TestFolderPhotos(t *testing.T) {
 	}
 	if again[0].Fingerprint == p.Fingerprint {
 		t.Error("touching the file did not change its fingerprint")
-	}
-}
-
-func TestPickStable(t *testing.T) {
-	files := names(30)
-	a, b := Pick(files, 42, 7), Pick(files, 42, 7)
-	if a[0] != b[0] {
-		t.Error("same inputs, different picks")
-	}
-	seen := map[string]bool{}
-	var first []string
-	for pos := uint32(0); pos < 30; pos++ {
-		p := Pick(files, 42, pos)[0].Name
-		first = append(first, p)
-		seen[p] = true
-	}
-	if len(seen) != 30 {
-		t.Errorf("positions 0–29 showed %d distinct photos, want 30", len(seen))
-	}
-	var second []string
-	for pos := uint32(30); pos < 60; pos++ {
-		second = append(second, Pick(files, 42, pos)[0].Name)
-	}
-	if slices.Equal(first, second) {
-		t.Error("position 30 did not start a new order")
-	}
-}
-
-func TestPickDiffersBySeed(t *testing.T) {
-	files := names(30)
-	diff := 0
-	for pos := uint32(0); pos < 10; pos++ {
-		if Pick(files, 1, pos)[0] != Pick(files, 2, pos)[0] {
-			diff++
-		}
-	}
-	if diff < 9 {
-		t.Errorf("only %d of 10 positions differ between seeds", diff)
-	}
-}
-
-func TestPickFallbackOrder(t *testing.T) {
-	files := names(12)
-	got := Pick(files, 5, 17)
-	sorted := photoNames(got)
-	slices.Sort(sorted)
-	want := photoNames(files)
-	slices.Sort(want)
-	if !slices.Equal(sorted, want) {
-		t.Errorf("Pick is not a permutation: %q", sorted)
-	}
-	if Pick(nil, 5, 0) != nil {
-		t.Error("Pick of no files should be nil")
 	}
 }
 

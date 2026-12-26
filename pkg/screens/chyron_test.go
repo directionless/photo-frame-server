@@ -206,7 +206,7 @@ func TestRenderPairChyron(t *testing.T) {
 	f := newFrame(t, dir, nil)
 	f.Misfit, f.Chyron, f.Country = photos.MisfitPair, true, "US"
 	// The golden image has b.jpg on the left.
-	list, _ := listing(t, dir)
+	list := listing(t, dir)
 	seed := uint32(1)
 	for photos.Next(list, photos.Cursor{Seed: seed}, landscape, photos.MisfitPair, 1)[0].Photos[0].Name != "b.jpg" {
 		if seed++; seed > 1000 {
