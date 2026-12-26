@@ -76,6 +76,7 @@ func TestNextSurvivesEdits(t *testing.T) {
 		for i := range 30 {
 			list = append(list, shaped(fmt.Sprintf("o%d", i), sizes[i%3]))
 		}
+		original := slices.Clone(list)
 		always := map[string]bool{}
 		for _, p := range list {
 			always[p.Name] = true
@@ -116,9 +117,12 @@ func TestNextSurvivesEdits(t *testing.T) {
 			c = got[0].After
 		}
 		missing := 0
-		for name := range always {
-			if shown[name] == 0 {
+		for _, p := range original {
+			if always[p.Name] && shown[p.Name] == 0 {
 				missing++
+				if Classify(p.Size, wideFrame) != OtherOrientation {
+					t.Errorf("seed %d: fit %s was never shown, only an odd misfit may be skipped", seed, p.Name)
+				}
 			}
 		}
 		if missing > 1 {
@@ -173,6 +177,9 @@ func TestNextSkipsOddMisfit(t *testing.T) {
 func TestNextSkipModeExcludesMisfits(t *testing.T) {
 	list := append(named("l", 4, landscape), named("p", 4, portrait)...)
 	got := Next(list, Cursor{Seed: 5}, wideFrame, MisfitSkip, 4)
+	if len(got) != 4 {
+		t.Fatalf("got %d screens, want 4", len(got))
+	}
 	for _, s := range got {
 		if s.After.Seed != 5 || s.Photos[0].Size != landscape {
 			t.Errorf("screen %v seed %d, want a landscape in pass 5", screenNames(s), s.After.Seed)
@@ -227,7 +234,7 @@ func TestNextPortraitFrame(t *testing.T) {
 				}
 			}
 		} else if s.Photos[0].Size != portrait {
-			t.Errorf("%s is a fit on a portrait frame? want portrait", s.Photos[0].Name)
+			t.Errorf("single screen shows %s, want a portrait (the frame's fits)", s.Photos[0].Name)
 		}
 	}
 	if pairs != 2 {
