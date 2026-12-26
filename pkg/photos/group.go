@@ -39,6 +39,9 @@ type Screen struct {
 	Layout Layout
 	// Photos is one photo, or two (left or top first) for a Pair.
 	Photos []Photo
+	// After is the cursor once this screen has been shown. The old Screens
+	// leaves it zero.
+	After Cursor
 }
 
 // Screens groups the shuffle into screens for a frame of the given size and
