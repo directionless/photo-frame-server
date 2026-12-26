@@ -66,15 +66,19 @@ type State struct {
 	Mode       Mode
 	TimeoutAt  time.Time // zero in Photo; minute-aligned
 	ConfigHash uint32    // hash of the last pushed Push
-	Seed       uint32    // shuffle seed, random per frame
-	Pos        uint32    // position in the photo sequence; see photos.Pick
-	ListHash   uint32    // hash of the photo pool's listing when Seed was chosen
+	Seed       uint32    // the pass's shuffle seed; see photos.Cursor
+	Fit        uint32    // rank of the last fits-stream photo shown in the pass; 0 = none yet
+	Misfit     uint32    // rank of the last misfit shown in the pass (the second of its pair); 0 = none yet
+	LastMisfit bool      // the screen shown came from the misfit stream
+	Portrait   bool      // the orientation the pass was ranked for
 	Content    [4]byte   // hash of what's on screen; set by caller, used for 304
 	Valid      bool      // false = no prior state
 
 	Slot         bool      // the calendar is up because a slot started it, not a button press
 	Pending      bool      // a photo tick happened while a calendar was up; advance when it ends
 	TicksThrough time.Time // photo ticks up to this minute are already accounted for; minute-aligned, zero = none
+
+	Advance bool // set by Step, consumed by Render; not in the ETag
 }
 
 // Want is what the server wants the frame configured with, from config.
@@ -167,7 +171,7 @@ type Decision struct {
 //
 // Alongside the screen:
 //
-//   - No prior state: photo mode, a fresh shuffle seed, position 0, and
+//   - No prior state: photo mode, a fresh shuffle seed, cursors 0, and
 //     photo ticks counted through now; then a live slot takes over.
 //   - Photo tick: on a timer wake, a photo_schedule time in
 //     (TicksThrough, now + 30 s]; TicksThrough then moves to that bound,
@@ -175,13 +179,16 @@ type Decision struct {
 //     With no TicksThrough yet, it is set without a tick. A wake with nothing
 //     to count leaves it alone (the window held no photo time), so the state,
 //     and the ETag, stay the same. Button wakes leave it alone too.
-//   - A tick in photo advances to the next photo (Pos+1). A tick on a
-//     calendar screen sets Pending instead, and returning to photo applies
-//     it, once, however many ticks there were.
+//   - Advance asks Render for the next photo; Step does not know the
+//     listing, so the cursors themselves move there. Advance is set by this
+//     fetch alone: Step clears any left from the previous one.
+//   - A tick in photo sets Advance. A tick on a calendar screen, or on a
+//     wake that leaves photo for one, sets Pending instead, and returning to
+//     photo applies it as Advance, once, however many ticks there were.
 //   - With CycleAdvances, a press back to photo advances it once, counting
 //     a pending advance as that one.
-//   - Otherwise returning to photo keeps Pos, so the photo from before the
-//     calendar comes back. Button presses never change Pos.
+//   - Otherwise returning to photo leaves Advance unset, so the photo from
+//     before the calendar comes back. Button presses never set it.
 //   - The next wake (see nextWake), and the one after it as a spare, are
 //     pushed as exact rules after the photo schedule. The desired config is pushed when there was no prior state or
 //     it differs from what was last pushed.
@@ -250,10 +257,11 @@ func transition(prev State, t triggers, now time.Time, w Want) State {
 		s = State{Mode: Photo, Seed: seedFrom(now), Valid: true, TicksThrough: t.ticksThrough}
 	} else {
 		s = prev
+		s.Advance = false
 		s.TicksThrough = t.ticksThrough
 		if t.photoTick {
 			if s.Mode == Photo {
-				s.Pos++
+				s.Advance = true
 			} else {
 				s.Pending = true
 			}
@@ -284,6 +292,11 @@ func transition(prev State, t triggers, now time.Time, w Want) State {
 	case t.timeoutDue:
 		s = toPhoto(s)
 	}
+	// A tick in photo on a wake that leaves photo (a slot starting) waits
+	// for the return, as Render only advances on the photo screen.
+	if s.Advance && s.Mode != Photo {
+		s.Advance, s.Pending = false, true
+	}
 	return s
 }
 
@@ -291,7 +304,7 @@ func transition(prev State, t triggers, now time.Time, w Want) State {
 func toPhoto(s State) State {
 	s.Mode, s.Slot, s.TimeoutAt = Photo, false, time.Time{}
 	if s.Pending {
-		s.Pos++
+		s.Advance = true
 		s.Pending = false
 	}
 	return s

@@ -81,16 +81,16 @@ func TestPrefetchServesNextPhoto(t *testing.T) {
 	if n := len(src.opens()); n != 2 {
 		t.Fatalf("opens after first render and prefetch = %d, want 2", n)
 	}
-	st.Pos++
+	st.Advance = true
 	out, _ := renderState(f, st)
-	f.waitPrefetch() // the prefetch of position 2
+	f.waitPrefetch() // the prefetch of the third screen
 	list, _ := photoListing(t, src)
 	var want []string
-	for pos := range uint32(3) {
-		want = append(want, photos.Pick(list, st.Seed, pos)[0].Name)
+	for _, sc := range photos.Next(list, photos.Cursor{Seed: st.Seed}, landscape, photos.MisfitCrop, 3) {
+		want = append(want, sc.Photos[0].Name)
 	}
 	if got := src.opens(); !slices.Equal(got, want) {
-		t.Errorf("opens = %v, want positions 0, 1 and 2 once each: %v", got, want)
+		t.Errorf("opens = %v, want the first three screens once each: %v", got, want)
 	}
 	if out.ContentType != "image/jpeg" {
 		t.Errorf("content type %q", out.ContentType)
@@ -107,7 +107,7 @@ func TestPrefetchHitsWithChyronOn(t *testing.T) {
 	hits := cacheCount(f.Name, "hit_prefetch")
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	f.waitPrefetch()
-	st.Pos++
+	st.Advance = true
 	renderState(f, st)
 	f.waitPrefetch()
 	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 1 {
@@ -115,19 +115,20 @@ func TestPrefetchHitsWithChyronOn(t *testing.T) {
 	}
 }
 
-func TestPrefetchUnusedWhenSetChanges(t *testing.T) {
+func TestPrefetchUnusedWhenAlbumEditChangesNext(t *testing.T) {
 	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
-	// Find a starting seed whose prefetched photo isn't the new set's first,
-	// so using the prefetch would show.
-	l1, h1 := photoListing(t, src)
-	l2, h2 := photoListing(t, newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg", "d.jpg"))
+	// Find a seed where an added photo ranks between the first screen and
+	// the prefetched one, so the added photo is next and using the prefetch
+	// would show.
+	l1, _ := photoListing(t, src)
+	l2, _ := photoListing(t, newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg", "d.jpg"))
 	var seed uint32
 	for seed = 1; ; seed++ {
 		if seed > 1000 {
-			t.Fatal("no seed gives a differing pick")
+			t.Fatal("no seed puts the added photo next")
 		}
-		s1 := reseed(seed, h1)
-		if photos.Pick(l1, s1, 1)[0].Name != photos.Pick(l2, reseed(s1, h2), 0)[0].Name {
+		first := photos.Next(l1, photos.Cursor{Seed: seed}, landscape, photos.MisfitCrop, 1)[0]
+		if photos.Next(l2, first.After, landscape, photos.MisfitCrop, 1)[0].Photos[0].Name == "d.jpg" {
 			break
 		}
 	}
@@ -136,21 +137,15 @@ func TestPrefetchUnusedWhenSetChanges(t *testing.T) {
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: seed, Valid: true})
 	f.waitPrefetch()
 	src.add("d.jpg")
-	if _, h := photoListing(t, src); h != h2 {
-		t.Fatal("added photo gave an unexpected listing")
-	}
-	st.Pos++
+	st.Advance = true
 	_, st2 := renderState(f, st)
 	f.waitPrefetch()
-	if st2.ListHash != h2 || st2.Pos != 0 {
-		t.Fatalf("state %+v, want the new set's hash and position 0", st2)
+	if st2.Seed != seed {
+		t.Fatalf("state %+v, want the same pass", st2)
 	}
 	opened := src.opens()
-	if len(opened) < 3 {
-		t.Fatalf("opens = %v, want the request to fetch", opened)
-	}
-	if want := photos.Pick(l2, st2.Seed, 0)[0].Name; opened[2] != want {
-		t.Errorf("request opened %s, want %s from the new set", opened[2], want)
+	if len(opened) < 3 || opened[2] != "d.jpg" {
+		t.Errorf("opens = %v, want the request to fetch d.jpg", opened)
 	}
 	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 0 {
 		t.Errorf("hit_prefetch rose by %v, want 0", v)
@@ -188,7 +183,7 @@ func TestPrefetchFailureLeavesSlotEmpty(t *testing.T) {
 	if d := errCount(f.Name, "read") - readBefore; d != 1 {
 		t.Errorf("read errors rose by %v, want 1 for the prefetch", d)
 	}
-	st.Pos++
+	st.Advance = true
 	out, _ := renderState(f, st)
 	f.waitPrefetch()
 	if out.ContentType != "image/jpeg" {
@@ -231,7 +226,7 @@ func TestPrefetchFillsDiskCache(t *testing.T) {
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	f.waitPrefetch()
 	list, _ := photoListing(t, src)
-	next := photos.Screens(list, st.Seed, st.Pos+1, landscape, photos.MisfitCrop, 1)[0]
+	next := photos.Next(list, cursorOf(st), landscape, photos.MisfitCrop, 1)[0]
 	if _, _, ok := cache.Get(cacheKey(next, landscape, "")); !ok {
 		t.Errorf("prefetched %v is not in the disk cache", screenNames(next))
 	}
@@ -247,7 +242,7 @@ func TestPrefetchAfterPair(t *testing.T) {
 	hits := cacheCount(f.Name, "hit_prefetch")
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	f.waitPrefetch()
-	st.Pos++
+	st.Advance = true
 	renderState(f, st)
 	f.waitPrefetch()
 	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 1 {
@@ -259,7 +254,7 @@ func TestRequestWaitsForItsPrefetch(t *testing.T) {
 	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg")
 	started, release := make(chan struct{}), make(chan struct{})
 	src.hook = func(n int) error {
-		if n == 2 { // the prefetch of position 1
+		if n == 2 { // the prefetch of the second screen
 			close(started)
 			<-release
 		}
@@ -269,7 +264,7 @@ func TestRequestWaitsForItsPrefetch(t *testing.T) {
 	hits := cacheCount(f.Name, "hit_prefetch")
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	<-started
-	st.Pos++
+	st.Advance = true
 	got := make(chan Output)
 	go func() {
 		out, _ := renderState(f, st) // asks for the screen being prefetched
@@ -283,7 +278,7 @@ func TestRequestWaitsForItsPrefetch(t *testing.T) {
 		t.Errorf("content type %q, want the photo", out.ContentType)
 	}
 	list, _ := photoListing(t, src)
-	want := photos.Pick(list, st.Seed, 1)[0].Name
+	want := photos.Next(list, photos.Cursor{Seed: st.Seed}, landscape, photos.MisfitCrop, 2)[1].Photos[0].Name
 	n := 0
 	for _, name := range src.opens() {
 		if name == want {
@@ -291,7 +286,7 @@ func TestRequestWaitsForItsPrefetch(t *testing.T) {
 		}
 	}
 	if n != 1 {
-		t.Errorf("position 1 (%s) opened %d times (%v), want once", want, n, src.opens())
+		t.Errorf("the second screen (%s) opened %d times (%v), want once", want, n, src.opens())
 	}
 	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 1 {
 		t.Errorf("hit_prefetch rose by %v, want 1", v)
@@ -302,7 +297,7 @@ func TestPrefetchQueuedWhileBusy(t *testing.T) {
 	src := newPrefetchSource(t, "a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg", "g.jpg", "h.jpg")
 	started, release := make(chan struct{}), make(chan struct{})
 	src.hook = func(n int) error {
-		if n == 2 { // the prefetch of position 1
+		if n == 2 { // the prefetch of the second screen
 			close(started)
 			<-release
 		}
@@ -311,12 +306,14 @@ func TestPrefetchQueuedWhileBusy(t *testing.T) {
 	f := cachedFrame(t, src, nil)
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	<-started
-	st.Pos = 5 // a screen that isn't being prefetched, while one is
+	// A screen that isn't being prefetched, while one is.
+	list, _ := photoListing(t, src)
+	st = withCursor(st, photos.Next(list, cursorOf(st), landscape, photos.MisfitCrop, 4)[3].After)
+	st.Advance = true
 	_, st = renderState(f, st)
 	close(release)
 	f.waitPrefetch()
-	list, _ := photoListing(t, src)
-	next := photos.Screens(list, st.Seed, st.Pos+1, landscape, photos.MisfitCrop, 1)[0]
+	next := photos.Next(list, cursorOf(st), landscape, photos.MisfitCrop, 1)[0]
 	if _, ok := f.prefetch.get(cacheKey(next, landscape, "")); !ok {
 		t.Errorf("slot doesn't hold %v, the screen after the second request", screenNames(next))
 	}
@@ -329,7 +326,7 @@ func TestPrefetchTwoAheadWithDiskCache(t *testing.T) {
 	_, st := renderState(f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true})
 	f.waitPrefetch()
 	list, _ := photoListing(t, src)
-	next := photos.Screens(list, st.Seed, st.Pos+1, landscape, photos.MisfitCrop, prefetchAhead)
+	next := photos.Next(list, cursorOf(st), landscape, photos.MisfitCrop, prefetchAhead)
 	if len(next) != prefetchAhead {
 		t.Fatalf("%d screens ahead, want %d", len(next), prefetchAhead)
 	}

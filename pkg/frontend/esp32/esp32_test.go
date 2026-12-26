@@ -213,7 +213,7 @@ func TestGarbageETag(t *testing.T) {
 	}
 }
 
-func TestFolderChangeReshuffles(t *testing.T) {
+func TestFolderChangeKeepsPass(t *testing.T) {
 	f, dir := testFrame(t)
 	s := &Server{}
 	ctx := context.Background()
@@ -223,8 +223,12 @@ func TestFolderChangeReshuffles(t *testing.T) {
 	f.Photos = photos.NewPool(photos.NewFolder(dir)) // skip the listing cache
 	third := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(16, 0, 2), IfNoneMatch: second.ETag})
 	before, after := mode.DecodeETag(second.ETag), mode.DecodeETag(third.ETag)
-	if after.Pos != 0 || after.Seed == before.Seed {
-		t.Errorf("after adding a photo: pos %d, seed %d (was %d)", after.Pos, after.Seed, before.Seed)
+	if after.Seed != before.Seed || after.Fit <= before.Fit {
+		t.Errorf("after adding a photo: seed %08x fit %08x, was seed %08x fit %08x; want the same pass, further on",
+			after.Seed, after.Fit, before.Seed, before.Fit)
+	}
+	if third.Output.Content == first.Output.Content || third.Output.Content == second.Output.Content {
+		t.Error("a photo came round again within the pass")
 	}
 }
 
@@ -498,7 +502,7 @@ func TestSlotViaServe(t *testing.T) {
 	if photo.Status != 200 || photo.Screen != mode.Photo {
 		t.Fatalf("first contact: %d %v", photo.Status, photo.Screen)
 	}
-	pos0 := mode.DecodeETag(photo.ETag).Pos
+	st0 := mode.DecodeETag(photo.ETag)
 
 	start := serve(mon(6, 30, 1), photo.ETag)
 	if start.Status != 200 || start.Screen != mode.Today || start.ConfigPayload == "" {
@@ -518,8 +522,12 @@ func TestSlotViaServe(t *testing.T) {
 	if end.Status != 200 || end.Screen != mode.Photo {
 		t.Fatalf("slot end: %d %v", end.Status, end.Screen)
 	}
-	if got := mode.DecodeETag(end.ETag).Pos; got != pos0+1 {
-		t.Errorf("Pos after slot = %d, want %d", got, pos0+1)
+	// One advance for the two photo times, applied at the end.
+	list, _, _ := f.Photos.List(ctx)
+	want := photos.Next(list, photos.Cursor{Seed: st0.Seed, Fit: st0.Fit, Misfit: st0.Misfit, LastMisfit: st0.LastMisfit},
+		f.Device.Size, f.Misfit, 1)[0].After
+	if got := mode.DecodeETag(end.ETag); got.Seed != want.Seed || got.Fit != want.Fit || got.Misfit != want.Misfit {
+		t.Errorf("cursors after slot = %08x/%08x/%08x, want %+v", got.Seed, got.Fit, got.Misfit, want)
 	}
 }
 

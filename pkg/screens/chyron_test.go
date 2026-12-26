@@ -205,7 +205,15 @@ func TestRenderPairChyron(t *testing.T) {
 	})
 	f := newFrame(t, dir, nil)
 	f.Misfit, f.Chyron, f.Country = photos.MisfitPair, true, "US"
-	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 1, Valid: true}, at(14, 0), false, false)
+	// The golden image has b.jpg on the left.
+	list, _ := listing(t, dir)
+	seed := uint32(1)
+	for photos.Next(list, photos.Cursor{Seed: seed}, landscape, photos.MisfitPair, 1)[0].Photos[0].Name != "b.jpg" {
+		if seed++; seed > 1000 {
+			t.Fatal("no seed puts b.jpg first")
+		}
+	}
+	out, _ := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: seed, Valid: true}, at(14, 0), false, false)
 	img := decodeJPEG(t, out.Body)
 	rgba := image.NewRGBA(img.Bounds())
 	draw.Draw(rgba, rgba.Bounds(), img, img.Bounds().Min, draw.Src)

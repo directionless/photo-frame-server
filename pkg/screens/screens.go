@@ -6,11 +6,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"image"
 	"image/color"
 	"image/draw"
@@ -68,8 +66,8 @@ type Output struct {
 
 // Render produces what st.Mode should show, at the device's size and colors.
 // portrait swaps width and height; BMPs are always returned in the panel's
-// native orientation. It returns st updated: when the photo pool's contents
-// changed since st.ListHash, the shuffle restarts with a new seed.
+// native orientation. It returns st updated: on a photo screen, the cursors
+// moved to the screen shown, and Advance cleared.
 // lowBattery draws the "Battery Low" bar across the top; it is never cached.
 func Render(ctx context.Context, f *Frame, st mode.State, now time.Time, portrait, lowBattery bool) (Output, mode.State) {
 	size := f.Device.Size
@@ -95,17 +93,28 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, photoBudget)
 	defer cancel()
-	list, h, failed := f.Photos.List(ctx)
+	advance := st.Advance
+	st.Advance = false
+	list, _, failed := f.Photos.List(ctx)
 	listTook := time.Since(start)
 	metrics.FrameRequestPhotoSeconds.WithLabelValues(f.Name, metrics.TimingList).Observe(listTook.Seconds())
 	if failed {
 		metrics.PhotoErrors.WithLabelValues(f.Name, metrics.StageList).Inc()
 	}
-	h = mixOrientation(h, size)
-	if h != st.ListHash {
-		st.Seed, st.Pos, st.ListHash = reseed(st.Seed, h), 0, h
+	// A portrait screen groups photos differently from a landscape one (the
+	// streams change meaning), so turning the frame starts a new pass.
+	if portrait := size.X < size.Y; st.Portrait != portrait {
+		st = withCursor(st, photos.Cursor{Seed: photos.NextSeed(st.Seed)})
+		st.Portrait = portrait
 	}
-	screens := photos.Screens(list, st.Seed, st.Pos, size, f.Misfit, min(maxTries, len(list)))
+	// Without an advance the screen already shown comes back, if its photos
+	// are still in the album.
+	limit := min(maxTries, len(list))
+	var screens []photos.Screen
+	if cur, ok := photos.Current(list, cursorOf(st), size, f.Misfit); ok && !advance && limit > 0 {
+		screens = append(screens, cur)
+	}
+	screens = append(screens, photos.Next(list, cursorOf(st), size, f.Misfit, limit-len(screens))...)
 	for i, s := range screens {
 		if ctx.Err() != nil {
 			break
@@ -121,13 +130,14 @@ func renderPhoto(ctx context.Context, f *Frame, st mode.State, size image.Point,
 			if stage := errorStage(err); stage != "" && ctx.Err() == nil {
 				metrics.PhotoErrors.WithLabelValues(f.Name, stage).Inc()
 			}
-			slog.Warn("skipping screen", "frame", f.Name, "photos", screenNames(s), "pos", s.Pos, "tries", i+1, "err", err)
+			slog.Warn("skipping screen", "frame", f.Name, "photos", screenNames(s), "seed", hex32(s.After.Seed), "tries", i+1, "err", err)
 			continue
 		}
-		st.Pos = s.Pos
-		slog.Info("photo screen", "frame", f.Name, "photos", screenNames(s), "pos", s.Pos, "cache", string(res), "tries", i+1,
-			"took", ms(time.Since(start)), "list_took", ms(listTook), "fetch_took", ms(tm.fetch), "draw_took", ms(tm.draw))
-		f.startPrefetch(list, st.Seed, s.Pos+1, size, f.Misfit)
+		st = withCursor(st, s.After)
+		attrs := append([]any{"frame", f.Name, "photos", screenNames(s)}, passAttrs(list, s, size, f.Misfit)...)
+		slog.Info("photo screen", append(attrs, "cache", string(res), "tries", i+1,
+			"took", ms(time.Since(start)), "list_took", ms(listTook), "fetch_took", ms(tm.fetch), "draw_took", ms(tm.draw))...)
+		f.startPrefetch(list, s.After, size, f.Misfit)
 		if lowBattery {
 			if barred, err := withBatteryBar(out); err != nil {
 				slog.Warn("drawing the battery bar", "frame", f.Name, "err", err)
@@ -182,18 +192,31 @@ func messageOutput(f *Frame, size image.Point, title, text string, lowBattery bo
 	return bmpOutput(render.ToNative(msg), hashOf([]byte(fmt.Sprint("no photos:", text, size, lowBattery))))
 }
 
-// mixOrientation folds a frame's orientation into the pool's hash, so turning
-// the frame restarts the shuffle: a portrait screen groups photos differently
-// from a landscape one, so positions don't carry over.
-func mixOrientation(h uint32, size image.Point) uint32 {
-	if size.X < size.Y {
-		return h ^ portraitMix
-	}
-	return h
+// cursorOf is st's place in its pass.
+func cursorOf(st mode.State) photos.Cursor {
+	return photos.Cursor{Seed: st.Seed, Fit: st.Fit, Misfit: st.Misfit, LastMisfit: st.LastMisfit}
 }
 
-// portraitMix is XORed into the list hash of a portrait frame.
-const portraitMix = 0x9e3779b9
+// withCursor is st at place c.
+func withCursor(st mode.State, c photos.Cursor) mode.State {
+	st.Seed, st.Fit, st.Misfit, st.LastMisfit = c.Seed, c.Fit, c.Misfit, c.LastMisfit
+	return st
+}
+
+// passAttrs are log attributes placing screen s in its pass: the seed, how
+// many of the pass's photos are shown once s is (shown=12/62), and the
+// stream s came from.
+func passAttrs(list []photos.Photo, s photos.Screen, size image.Point, m photos.Misfit) []any {
+	shown, total := photos.Shown(list, s.After, size, m)
+	stream := "fits"
+	if s.After.LastMisfit {
+		stream = "misfit"
+	}
+	return []any{"seed", hex32(s.After.Seed), "shown", fmt.Sprintf("%d/%d", shown, total), "stream", stream}
+}
+
+// hex32 formats v as eight hex digits, for logs.
+func hex32(v uint32) string { return fmt.Sprintf("%08x", v) }
 
 // screenNames lists the photos of s, for logs.
 func screenNames(s photos.Screen) []string {
@@ -447,15 +470,6 @@ func calendarContent(st mode.State, portrait bool, now time.Time, evs []calendar
 func hashOf(b []byte) [4]byte {
 	s := sha256.Sum256(b)
 	return [4]byte(s[:4])
-}
-
-func reseed(seed, listHash uint32) uint32 {
-	h := fnv.New32a()
-	_ = binary.Write(h, binary.BigEndian, [2]uint32{seed, listHash})
-	if v := h.Sum32(); v != 0 {
-		return v
-	}
-	return 1
 }
 
 // calendarNote is the line shown under a calendar that isn't complete.

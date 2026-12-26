@@ -77,7 +77,7 @@ func TestSlotPressFlips(t *testing.T) {
 	}
 	pushes(t, d, "0 4 *", "15 7 1", "30 7 1") // today: next quarter-hour redraw
 	d = Step(d.State, Timer, mon(8, 30, 0), w)
-	if d.State.Mode != Photo || d.State.Slot || d.State.Pending || d.State.Pos != 1 {
+	if d.State.Mode != Photo || d.State.Slot || d.State.Pending || !d.State.Advance {
 		t.Errorf("at slot end: %+v", d.State)
 	}
 }
@@ -126,14 +126,14 @@ func TestPressBeforeSlot(t *testing.T) {
 func TestSlotTicksApplyOnce(t *testing.T) {
 	w := slotWant()
 	w.PhotoSchedule = []string{"0 * *"}
-	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0), Pos: 3}, w, mon(6, 30, 0))
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(6, 30, 0))
 	d := Step(s, Timer, mon(7, 0, 0), w)
 	d = Step(d.State, Timer, mon(8, 0, 0), w)
-	if d.State.Mode != Today || !d.State.Pending || d.State.Pos != 3 {
+	if d.State.Mode != Today || !d.State.Pending || d.State.Advance {
 		t.Fatalf("during slot: %+v", d.State)
 	}
 	d = Step(d.State, Timer, mon(8, 30, 0), w)
-	if d.State.Mode != Photo || d.State.Pos != 4 || d.State.Pending {
+	if d.State.Mode != Photo || !d.State.Advance || d.State.Pending {
 		t.Errorf("after slot: %+v", d.State)
 	}
 }
@@ -192,10 +192,10 @@ func TestSlotDST(t *testing.T) {
 
 func TestSlotRemovedByConfig(t *testing.T) {
 	w := slotWant()
-	s := settled(State{Mode: Today, Slot: true, Pending: true, Pos: 2, TicksThrough: mon(7, 0, 0)}, w, mon(7, 0, 0))
+	s := settled(State{Mode: Today, Slot: true, Pending: true, TicksThrough: mon(7, 0, 0)}, w, mon(7, 0, 0))
 	w.Slots = nil
 	d := Step(s, Timer, mon(7, 15, 0), w)
-	if d.State.Mode != Photo || d.State.Slot || d.State.Pos != 3 || d.State.Pending {
+	if d.State.Mode != Photo || d.State.Slot || !d.State.Advance || d.State.Pending {
 		t.Errorf("state = %+v", d.State)
 	}
 }
@@ -203,9 +203,9 @@ func TestSlotRemovedByConfig(t *testing.T) {
 func TestOfflineThroughSlot(t *testing.T) {
 	w := slotWant()
 	w.PhotoSchedule = []string{"0 * *"}
-	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0), Pos: 5}, w, mon(6, 30, 0))
+	s := settled(State{Mode: Today, Slot: true, TicksThrough: mon(6, 30, 0)}, w, mon(6, 30, 0))
 	d := Step(s, Timer, mon(10, 0, 0), w)
-	if d.State.Mode != Photo || d.State.Slot || d.State.Pos != 6 || d.State.Pending {
+	if d.State.Mode != Photo || d.State.Slot || !d.State.Advance || d.State.Pending {
 		t.Errorf("state = %+v", d.State)
 	}
 }
@@ -381,4 +381,21 @@ func TestSecondWakeAfterTimeout(t *testing.T) {
 	s := settled(State{Mode: Photo, TicksThrough: mon(4, 0, 0)}, w, mon(4, 0, 0))
 	d := Step(s, Button, mon(10, 0, 0), w)
 	pushes(t, d, "0 4 *", "5 10 1", "30 6 2")
+}
+
+func TestTickAtSlotStartAdvancesAfter(t *testing.T) {
+	w := slotWant()
+	w.PhotoSchedule = []string{"30 * *"}
+	w.Slots = []Slot{{Days: weekdays, From: 6*60 + 30, To: 7 * 60, View: Today}}
+	s := settled(State{Mode: Photo, TicksThrough: mon(5, 30, 0)}, w, mon(5, 30, 0))
+	// The photo time and the slot start coincide: the slot shows, and the
+	// advance waits for photo mode rather than being lost.
+	d := Step(s, Timer, mon(6, 30, 0), w)
+	if d.State.Mode != Today || d.State.Advance || !d.State.Pending {
+		t.Fatalf("at slot start: %+v", d.State)
+	}
+	d = Step(d.State, Timer, mon(7, 0, 0), w)
+	if d.State.Mode != Photo || !d.State.Advance || d.State.Pending {
+		t.Errorf("at slot end: %+v", d.State)
+	}
 }

@@ -2,6 +2,7 @@ package esp32
 
 import (
 	"crypto/subtle"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -70,10 +71,10 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		if lost > 0 {
 			metrics.LostAnswers.WithLabelValues(name).Add(float64(lost))
 		}
-		prev := mode.DecodeETag(ifNoneMatch)
+		prev, next := mode.DecodeETag(ifNoneMatch), mode.DecodeETag(resp.ETag)
 		if slog.Default().Enabled(r.Context(), slog.LevelDebug) {
 			slog.Debug("frame state", "frame", name, "prev", prev,
-				"next", mode.DecodeETag(resp.ETag), "config_payload", resp.ConfigPayload)
+				"next", next, "config_payload", resp.ConfigPayload)
 		}
 		// Logged once the answer is sent: sent is the body bytes the kernel
 		// took, and err says the frame went away mid-send. A frame that drops
@@ -93,9 +94,11 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 			}
 			n, err = w.Write(resp.Output.Body)
 		}
-		// from is what the frame showed when it woke, to what it shows now.
+		// from is what the frame showed when it woke, to what it shows now;
+		// seed is the shuffle pass it is in, so a change of pass shows.
 		level := slog.LevelInfo
 		attrs := []any{"frame", name, "wake", wake, "from", fromScreen(prev), "to", resp.Screen,
+			"seed", fmt.Sprintf("%08x", next.Seed),
 			"status", resp.Status, "push", resp.ConfigPayload != "", "next_wake", resp.NextWake,
 			"sent", n, "took", time.Since(start).Round(time.Millisecond)}
 		attrs = append(attrs, frameReport(r.Header)...)

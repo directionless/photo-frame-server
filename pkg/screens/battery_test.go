@@ -75,7 +75,7 @@ func TestBatteryBarPrefetchUntouched(t *testing.T) {
 	_, st := renderLow(f, photoState, false, true)
 	f.waitPrefetch()
 	hits := cacheCount(f.Name, "hit_prefetch")
-	st.Pos++
+	st.Advance = true
 	out, _ := renderLow(f, st, false, false)
 	if v := cacheCount(f.Name, "hit_prefetch") - hits; v != 1 {
 		t.Fatalf("hit_prefetch rose by %v, want 1", v)
@@ -87,7 +87,7 @@ func TestBatteryBarPrefetchUntouched(t *testing.T) {
 	// without changing what the slot held.
 	_, st = renderLow(f, st, false, false)
 	f.waitPrefetch()
-	st.Pos++
+	st.Advance = true
 	out, _ = renderLow(f, st, false, true)
 	if !isRed(decodeJPEG(t, out.Body), 2, 2) {
 		t.Error("photo from the prefetch slot has no bar")

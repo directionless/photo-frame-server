@@ -10,37 +10,44 @@ import (
 	"time"
 )
 
-// ETag wire format: "v1.<base64url payload>.<base64url CRC32 of payload>",
+// ETag wire format: "v2.<base64url payload>.<base64url CRC32 of payload>",
 // quoted. Not signed: a forged ETag can only produce cosmetic effects, and
-// decoding has to be robust to garbage either way.
+// decoding has to be robust to garbage either way. A v1 ETag (which held a
+// position rather than cursors) decodes as no prior state.
 const (
-	etagPrefix  = "v1."
-	payloadSize = 33 // mode+flags 1 | timeout 4 | config 4 | seed 4 | pos 4 | list 4 | content 4 | reserved 4 | ticks 4
+	etagPrefix  = "v2."
+	payloadSize = 29 // mode+flags 1 | timeout 4 | config 4 | seed 4 | fit 4 | misfit 4 | content 4 | ticks 4
 
-	flagPending = 0x40 // in byte 0, alongside the mode
-	flagSlot    = 0x80
+	// Flags in byte 0, alongside the mode.
+	flagPortrait   = 0x10
+	flagLastMisfit = 0x20
+	flagPending    = 0x40
+	flagSlot       = 0x80
+	flags          = flagPortrait | flagLastMisfit | flagPending | flagSlot
 )
 
 var b64 = base64.RawURLEncoding
 
-// EncodeETag encodes s as a quoted ETag of at most 128 bytes.
+// EncodeETag encodes s as a quoted ETag of at most 127 bytes. Advance is
+// left out: it is for this fetch only.
 func EncodeETag(s State) string {
 	p := make([]byte, payloadSize)
 	p[0] = byte(s.Mode)
-	if s.Pending {
-		p[0] |= flagPending
-	}
-	if s.Slot {
-		p[0] |= flagSlot
+	for _, f := range []struct {
+		on   bool
+		flag byte
+	}{{s.Portrait, flagPortrait}, {s.LastMisfit, flagLastMisfit}, {s.Pending, flagPending}, {s.Slot, flagSlot}} {
+		if f.on {
+			p[0] |= f.flag
+		}
 	}
 	binary.BigEndian.PutUint32(p[1:], unixMinutes(s.TimeoutAt))
 	binary.BigEndian.PutUint32(p[5:], s.ConfigHash)
 	binary.BigEndian.PutUint32(p[9:], s.Seed)
-	binary.BigEndian.PutUint32(p[13:], s.Pos)
-	binary.BigEndian.PutUint32(p[17:], s.ListHash)
+	binary.BigEndian.PutUint32(p[13:], s.Fit)
+	binary.BigEndian.PutUint32(p[17:], s.Misfit)
 	copy(p[21:], s.Content[:])
-	// p[25:29] is reserved (was a dismissed-until time) and left zero.
-	binary.BigEndian.PutUint32(p[29:], unixMinutes(s.TicksThrough))
+	binary.BigEndian.PutUint32(p[25:], unixMinutes(s.TicksThrough))
 	var crc [4]byte
 	binary.BigEndian.PutUint32(crc[:], crc32.ChecksumIEEE(p))
 	return `"` + etagPrefix + b64.EncodeToString(p) + "." + b64.EncodeToString(crc[:]) + `"`
@@ -66,7 +73,7 @@ func fromUnixMinutes(m uint32) time.Time {
 // DecodeETag decodes an ETag from EncodeETag. Anything else, including a
 // corrupted or foreign ETag, returns a State with Valid false.
 func DecodeETag(etag string) State {
-	if len(etag) < 2 || len(etag) > 128 || etag[0] != '"' || etag[len(etag)-1] != '"' {
+	if len(etag) < 2 || len(etag) > 127 || etag[0] != '"' || etag[len(etag)-1] != '"' {
 		return State{}
 	}
 	body, ok := strings.CutPrefix(etag[1:len(etag)-1], etagPrefix)
@@ -85,7 +92,7 @@ func DecodeETag(etag string) State {
 	if err != nil || len(c) != 4 || binary.BigEndian.Uint32(c) != crc32.ChecksumIEEE(p) {
 		return State{}
 	}
-	m := Mode(p[0] &^ (flagPending | flagSlot))
+	m := Mode(p[0] &^ flags)
 	if m >= numModes {
 		return State{}
 	}
@@ -93,14 +100,16 @@ func DecodeETag(etag string) State {
 		Mode:       m,
 		ConfigHash: binary.BigEndian.Uint32(p[5:]),
 		Seed:       binary.BigEndian.Uint32(p[9:]),
-		Pos:        binary.BigEndian.Uint32(p[13:]),
-		ListHash:   binary.BigEndian.Uint32(p[17:]),
+		Fit:        binary.BigEndian.Uint32(p[13:]),
+		Misfit:     binary.BigEndian.Uint32(p[17:]),
+		LastMisfit: p[0]&flagLastMisfit != 0,
+		Portrait:   p[0]&flagPortrait != 0,
 		Valid:      true,
 
 		Slot:         p[0]&flagSlot != 0,
 		Pending:      p[0]&flagPending != 0,
 		TimeoutAt:    fromUnixMinutes(binary.BigEndian.Uint32(p[1:])),
-		TicksThrough: fromUnixMinutes(binary.BigEndian.Uint32(p[29:])),
+		TicksThrough: fromUnixMinutes(binary.BigEndian.Uint32(p[25:])),
 	}
 	copy(s.Content[:], p[21:])
 	return s
@@ -118,9 +127,11 @@ func (s State) LogValue() slog.Value {
 	return slog.GroupValue(append(attrs,
 		slog.Bool("slot", s.Slot),
 		slog.Bool("pending", s.Pending),
-		slog.Uint64("pos", uint64(s.Pos)),
 		slog.String("seed", fmt.Sprintf("%08x", s.Seed)),
-		slog.String("list_hash", fmt.Sprintf("%08x", s.ListHash)),
+		slog.String("fit", fmt.Sprintf("%08x", s.Fit)),
+		slog.String("misfit", fmt.Sprintf("%08x", s.Misfit)),
+		slog.Bool("last_misfit", s.LastMisfit),
+		slog.Bool("portrait", s.Portrait),
 		slog.String("config_hash", fmt.Sprintf("%08x", s.ConfigHash)),
 		slog.String("content", fmt.Sprintf("%x", s.Content)),
 	)...)

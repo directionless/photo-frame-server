@@ -114,8 +114,8 @@ func TestRenderPhoto(t *testing.T) {
 	if b := decodeJPEG(t, out.Body).Bounds(); b.Dx() != 800 || b.Dy() != 480 {
 		t.Errorf("photo is %v", b)
 	}
-	if _, h := listing(t, dir); st.ListHash != h {
-		t.Error("state ListHash not set")
+	if st.Fit == 0 || st.Seed != 3 || st.Advance {
+		t.Errorf("state after the first screen = %+v, want the fits cursor on it", st)
 	}
 }
 
@@ -182,15 +182,15 @@ func TestRenderSkipsBadPhoto(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFrame(t, dir, nil)
-	list, h := listing(t, dir)
-	// Find a position whose first pick is the bad file.
+	list, _ := listing(t, dir)
+	// Find a seed whose first screen is the bad file.
 	var st mode.State
 	for seed := uint32(1); ; seed++ {
 		if seed > 1000 {
 			t.Fatal("no seed picks the bad file first")
 		}
-		if photos.Pick(list, seed, 0)[0].Name == "bad.jpg" {
-			st = mode.State{Mode: mode.Photo, Seed: seed, ListHash: h, Valid: true}
+		if photos.Next(list, photos.Cursor{Seed: seed}, landscape, photos.MisfitCrop, 1)[0].Photos[0].Name == "bad.jpg" {
+			st = mode.State{Mode: mode.Photo, Seed: seed, Valid: true}
 			break
 		}
 	}
@@ -255,19 +255,46 @@ func TestCalendarContent(t *testing.T) {
 	}
 }
 
-func TestFolderChangeReseeds(t *testing.T) {
-	dir := photoDir(t, "a.jpg", "b.jpg")
+func TestRenderAlbumEditKeepsPass(t *testing.T) {
+	dir := photoDir(t, "a.jpg", "b.jpg", "c.jpg")
 	f := newFrame(t, dir, nil)
-	_, before := listing(t, photoDir(t, "a.jpg"))
-	_, after := listing(t, dir)
-	st := mode.State{Mode: mode.Photo, Seed: 9, Pos: 5, ListHash: before, Valid: true}
-	_, got := Render(context.Background(), f, st, at(14, 0), false, false)
-	if got.Pos != 0 || got.Seed == 9 || got.ListHash != after {
-		t.Errorf("state after folder change = %+v", got)
+	out1, st1 := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 9, Valid: true}, at(14, 0), false, false)
+	if err := os.WriteFile(filepath.Join(dir, "d.jpg"), jpegBytes(t, 120, 90), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	_, same := Render(context.Background(), f, got, at(15, 0), false, false)
-	if same.Seed != got.Seed || same.Pos != got.Pos {
-		t.Errorf("unchanged folder reseeded: %+v", same)
+	st1.Advance = true
+	out2, st2 := Render(context.Background(), f, st1, at(15, 0), false, false)
+	if st2.Seed != st1.Seed || st2.Fit <= st1.Fit {
+		t.Errorf("after adding a photo: %+v, was %+v; want the same pass, further on", st2, st1)
+	}
+	list, _ := listing(t, dir)
+	first, _ := photos.Current(list, cursorOf(st1), landscape, f.Misfit)
+	second, _ := photos.Current(list, cursorOf(st2), landscape, f.Misfit)
+	if first.Photos[0].Name == second.Photos[0].Name || out2.ContentType != "image/jpeg" {
+		t.Errorf("showed %s (%s) then %s", screenNames(first), out1.ContentType, screenNames(second))
+	}
+}
+
+func TestRenderReshowDeletedPhoto(t *testing.T) {
+	dir := photoDir(t, "a.jpg", "b.jpg", "c.jpg")
+	f := newFrame(t, dir, nil)
+	_, st1 := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 9, Valid: true}, at(14, 0), false, false)
+	list, _ := listing(t, dir)
+	shown, ok := photos.Current(list, cursorOf(st1), landscape, f.Misfit)
+	if !ok {
+		t.Fatal("no current screen after the first render")
+	}
+	if err := os.Remove(filepath.Join(dir, shown.Photos[0].Name)); err != nil {
+		t.Fatal(err)
+	}
+	out, st2 := Render(context.Background(), f, st1, at(14, 5), false, false)
+	if out.ContentType != "image/jpeg" {
+		t.Fatalf("content type %q, want a photo, not \"No photos\"", out.ContentType)
+	}
+	list, _ = listing(t, dir)
+	now, ok := photos.Current(list, cursorOf(st2), landscape, f.Misfit)
+	if !ok || now.Photos[0].Name == shown.Photos[0].Name || st2.Seed != st1.Seed {
+		t.Errorf("after deleting %s: showing %v (seed %08x, was %08x)", shown.Photos[0].Name, screenNames(now), st2.Seed, st1.Seed)
 	}
 }
 
@@ -632,8 +659,8 @@ func pairFrame(t *testing.T, w, h int, portrait bool) (Output, color.RGBA, color
 	if portrait {
 		size = image.Pt(480, 800)
 	}
-	s := photos.Screens(list, st.Seed, st.Pos, size, photos.MisfitPair, 1)[0]
-	if s.Layout != photos.Pair {
+	s, ok := photos.Current(list, cursorOf(st), size, photos.MisfitPair)
+	if !ok || s.Layout != photos.Pair {
 		t.Fatalf("layout %v, want pair", s.Layout)
 	}
 	first, second := red, blue
@@ -688,7 +715,7 @@ func TestRenderAllSkipped(t *testing.T) {
 	}
 }
 
-func TestRenderPhotoPosIsStable(t *testing.T) {
+func TestRenderReshowsWithoutAdvance(t *testing.T) {
 	files := map[string][]byte{}
 	for _, n := range []string{"p1", "p2", "p3", "p4", "p5"} {
 		files[n+".jpg"] = solidJPEG(t, 300, 400, red)
@@ -699,34 +726,59 @@ func TestRenderPhotoPosIsStable(t *testing.T) {
 	dir := writeFiles(t, files)
 	f := newFrame(t, dir, nil)
 	f.Misfit = photos.MisfitPair
-	list, h := listing(t, dir)
+	list, _ := listing(t, dir)
 	size := image.Pt(800, 480)
-	// Find a seed whose first pair's partner sits at a position that starts
-	// no screen, and start there.
-	var st mode.State
-	for seed := uint32(1); ; seed++ {
-		if seed > 1000 {
-			t.Fatal("no seed puts a pair's partner after its first photo")
+	// Re-show both kinds of screen: a pair (found from the misfit cursor and
+	// the misfit below it) and a single photo.
+	for _, pair := range []bool{true, false} {
+		var st mode.State
+		for seed := uint32(1); ; seed++ {
+			if seed > 1000 {
+				t.Fatalf("no seed starts with a pair = %v", pair)
+			}
+			if s := photos.Next(list, photos.Cursor{Seed: seed}, size, photos.MisfitPair, 1); (s[0].Layout == photos.Pair) == pair {
+				st = mode.State{Mode: mode.Photo, Seed: seed, Valid: true}
+				break
+			}
 		}
-		s := photos.Screens(list, seed, 0, size, photos.MisfitPair, 1)
-		if len(s) != 1 || s[0].Layout != photos.Pair {
-			continue
+		out1, st1 := Render(context.Background(), f, st, at(14, 0), false, false)
+		out2, st2 := Render(context.Background(), f, st1, at(14, 5), false, false)
+		if st1.LastMisfit != pair || cursorOf(st1) == (photos.Cursor{Seed: st.Seed}) {
+			t.Errorf("pair %v: first render left %+v", pair, st1)
 		}
-		order := photos.Pick(list, seed, 0)
-		j := slices.IndexFunc(order, func(p photos.Photo) bool { return p.Name == s[0].Photos[1].Name })
-		if j > 0 {
-			st = mode.State{Mode: mode.Photo, Seed: seed, Pos: uint32(j), ListHash: mixOrientation(h, size), Valid: true}
-			break
+		if out1.Content != out2.Content || cursorOf(st1) != cursorOf(st2) {
+			t.Errorf("pair %v: render then re-show: %+v then %+v, content %x then %x", pair, st1, st2, out1.Content, out2.Content)
 		}
 	}
-	start := st.Pos
-	out1, st1 := Render(context.Background(), f, st, at(14, 0), false, false)
-	if st1.Pos <= start || st1.Seed != st.Seed {
-		t.Fatalf("from partner position %d got position %d (seed %d, was %d), want a later screen", start, st1.Pos, st1.Seed, st.Seed)
+}
+
+func TestRenderReshowAfterMisfitChange(t *testing.T) {
+	dir := writeFiles(t, map[string][]byte{
+		"a.jpg": solidJPEG(t, 300, 400, red),
+		"b.jpg": solidJPEG(t, 300, 400, blue),
+		"c.jpg": solidJPEG(t, 300, 400, red),
+	})
+	f := newFrame(t, dir, nil)
+	f.Misfit = photos.MisfitPair
+	_, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 1, Valid: true}, at(14, 0), false, false)
+	if !st.LastMisfit {
+		t.Fatalf("first render in pair mode: %+v, want a pair", st)
 	}
-	out2, st2 := Render(context.Background(), f, st1, at(14, 5), false, false)
-	if out1.Content != out2.Content || st1.Pos != st2.Pos || st2.Seed != st.Seed {
-		t.Errorf("render at %d then %d, content %x then %x", st1.Pos, st2.Pos, out1.Content, out2.Content)
+	f.Misfit = photos.MisfitCrop
+	out, st2 := Render(context.Background(), f, st, at(14, 5), false, false)
+	if out.ContentType != "image/jpeg" || st2.LastMisfit {
+		t.Errorf("after switching to crop: %s, %+v; want a cropped photo", out.ContentType, st2)
+	}
+}
+
+func TestRenderFirstContact(t *testing.T) {
+	dir := photoDir(t, "a.jpg", "b.jpg", "c.jpg")
+	f := newFrame(t, dir, nil)
+	out, st := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 5, Valid: true}, at(14, 0), false, false)
+	list, _ := listing(t, dir)
+	want := photos.Next(list, photos.Cursor{Seed: 5}, landscape, photos.MisfitCrop, 1)[0]
+	if out.ContentType != "image/jpeg" || cursorOf(st) != want.After {
+		t.Errorf("first contact: %s, cursor %+v; want %v at %+v", out.ContentType, cursorOf(st), screenNames(want), want.After)
 	}
 }
 
@@ -755,7 +807,7 @@ func TestRenderPairFailedPhotoSkipsPair(t *testing.T) {
 	})
 	f := newFrame(t, dir, nil)
 	f.Misfit = photos.MisfitPair
-	list, h := listing(t, dir)
+	list, _ := listing(t, dir)
 	size := image.Pt(800, 480)
 	var st mode.State
 	var screens []photos.Screen
@@ -763,28 +815,31 @@ func TestRenderPairFailedPhotoSkipsPair(t *testing.T) {
 		if seed > 1000 {
 			t.Fatal("no seed puts the bad photo first in a pair")
 		}
-		screens = photos.Screens(list, seed, 0, size, photos.MisfitPair, 2)
+		screens = photos.Next(list, photos.Cursor{Seed: seed}, size, photos.MisfitPair, 2)
 		if len(screens) == 2 && slices.ContainsFunc(screens[0].Photos, func(p photos.Photo) bool { return p.Name == "b.jpg" }) {
-			st = mode.State{Mode: mode.Photo, Seed: seed, ListHash: h, Valid: true}
+			st = mode.State{Mode: mode.Photo, Seed: seed, Valid: true}
 			break
 		}
 	}
 	out, got := Render(context.Background(), f, st, at(14, 0), false, false)
-	if out.ContentType != "image/jpeg" || got.Pos != screens[1].Pos {
-		t.Errorf("got %s at %d, want the next screen at %d", out.ContentType, got.Pos, screens[1].Pos)
+	if out.ContentType != "image/jpeg" || cursorOf(got) != screens[1].After {
+		t.Errorf("got %s at %+v, want the next screen at %+v", out.ContentType, cursorOf(got), screens[1].After)
 	}
 }
 
-func TestOrientationFlipReseeds(t *testing.T) {
+func TestRenderOrientationStartsNewPass(t *testing.T) {
 	f := newFrame(t, photoDir(t, "a.jpg", "b.jpg", "c.jpg"), nil)
 	_, land := Render(context.Background(), f, mode.State{Mode: mode.Photo, Seed: 3, Valid: true}, at(14, 0), false, false)
+	if land.Portrait || land.Seed != 3 {
+		t.Fatalf("landscape: %+v", land)
+	}
 	_, port := Render(context.Background(), f, land, at(14, 5), true, false)
-	if port.Seed == land.Seed || port.Pos != 0 {
-		t.Errorf("after turning: seed %d pos %d, was seed %d", port.Seed, port.Pos, land.Seed)
+	if port.Seed != photos.NextSeed(land.Seed) || !port.Portrait {
+		t.Errorf("after turning: %+v, want seed %08x, portrait", port, photos.NextSeed(land.Seed))
 	}
 	_, again := Render(context.Background(), f, port, at(14, 10), true, false)
-	if again.Seed != port.Seed || again.Pos != port.Pos {
-		t.Errorf("same orientation reseeded: %+v then %+v", port, again)
+	if again.Seed != port.Seed || cursorOf(again) != cursorOf(port) {
+		t.Errorf("same orientation started a new pass: %+v then %+v", port, again)
 	}
 }
 
@@ -814,7 +869,7 @@ func TestPhotoTimingMetrics(t *testing.T) {
 		}
 	}
 	// The next request finds its screen prefetched: a list, no fetch or draw.
-	st.Pos++
+	st.Advance = true
 	renderState(f, st)
 	f.waitPrefetch()
 	for _, s := range all[:3] {
