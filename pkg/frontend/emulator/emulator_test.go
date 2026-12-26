@@ -168,3 +168,53 @@ func TestCalendarToggleRejects(t *testing.T) {
 		t.Errorf("calendar=month: %d, want 400", rec.Code)
 	}
 }
+
+func TestEmulatorSequencePage(t *testing.T) {
+	h := testHandler(t)
+	wake := get(t, h, wakeURL("timer", time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC), "", "landscape"))
+	q := url.Values{"etag": {wake.Header().Get("ETag")}, "orientation": {"landscape"}}
+	rec := get(t, h, "/emulator/living-room/sequence?"+q.Encode())
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("Content-Type %q", ct)
+	}
+	if n := strings.Count(rec.Body.String(), `class="current"`); n != 1 {
+		t.Errorf("%d current figures, want 1", n)
+	}
+	bad := get(t, h, "/emulator/living-room/sequence?etag=nonsense")
+	if bad.Code != 400 {
+		t.Errorf("bad ETag: %d, want 400", bad.Code)
+	}
+	if rec := get(t, h, "/emulator/attic/sequence?"+q.Encode()); rec.Code != 404 {
+		t.Errorf("unknown frame: %d, want 404", rec.Code)
+	}
+}
+
+func TestEmulatorSequenceScreen(t *testing.T) {
+	h := testHandler(t)
+	wake := get(t, h, wakeURL("timer", time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC), "", "landscape"))
+	q := url.Values{"etag": {wake.Header().Get("ETag")}, "orientation": {"landscape"}, "n": {"0"}}
+	rec := get(t, h, "/emulator/living-room/sequence/screen?"+q.Encode())
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("Content-Type %q", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control %q", cc)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), wake.Body.Bytes()) {
+		t.Error("thumbnail differs from the wake's picture")
+	}
+	q.Set("n", "9")
+	if rec := get(t, h, "/emulator/living-room/sequence/screen?"+q.Encode()); rec.Code != 404 {
+		t.Errorf("n out of range: %d, want 404", rec.Code)
+	}
+	q.Set("n", "x")
+	if rec := get(t, h, "/emulator/living-room/sequence/screen?"+q.Encode()); rec.Code != 400 {
+		t.Errorf("bad n: %d, want 400", rec.Code)
+	}
+}

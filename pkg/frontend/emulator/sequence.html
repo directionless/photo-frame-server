@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Name}} — sequence</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 24px; }
+  header { margin-bottom: 16px; }
+  .stats { font-family: ui-monospace, monospace; }
+  form { margin: 8px 0; }
+  input[type=text] { font: 13px ui-monospace, monospace; width: min(36em, 100%); padding: 4px 6px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 12px; }
+  figure { margin: 0; width: 200px; padding: 4px; border: 2px solid transparent; border-radius: 6px; }
+  figure img { display: block; width: 200px; height: auto; background: #8884; }
+  figure.seen { opacity: 0.45; }
+  figure.current { border-color: #0a7d32; }
+  figcaption { font-size: 11px; line-height: 1.3; color: GrayText; font-family: ui-monospace, monospace; word-break: break-all; }
+  h2 { font-size: 16px; margin-top: 24px; }
+  ul.skipped { font: 12px ui-monospace, monospace; color: GrayText; padding-left: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{.Name}} — sequence</h1>
+  <p class="stats">seed {{.Seed}} · shown {{.Shown}}/{{.Total}}{{if lt .Current 0}} · at the start of the pass{{end}}</p>
+  <form method="get">
+    <input type="hidden" name="orientation" value="{{.Orientation}}">
+    <label>ETag <input type="text" name="etag" value="{{.ETag}}" aria-label="ETag"></label>
+    <button>Show</button>
+  </form>
+</header>
+<div class="grid">
+{{range .Figures}}<figure class="{{.Class}}">
+  <img loading="lazy" src="{{.Src}}" alt="screen {{.N}}">
+  <figcaption>{{.N}}. {{range .Photos}}<div>{{.Name}} · {{.Rank}}</div>{{end}}</figcaption>
+</figure>
+{{end}}</div>
+{{if .Skipped}}<h2>Left out of this pass (the odd misfit)</h2>
+<ul class="skipped">{{range .Skipped}}<li>{{.Name}} · {{.Rank}}</li>{{end}}</ul>{{end}}
+</body>
+</html>

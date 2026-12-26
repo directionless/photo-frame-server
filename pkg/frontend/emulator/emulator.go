@@ -5,15 +5,19 @@ package emulator
 
 import (
 	_ "embed"
+	"fmt"
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"path"
 	"strconv"
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/cron"
 	"github.com/directionless/photo-frame-server/pkg/frontend/esp32"
 	"github.com/directionless/photo-frame-server/pkg/mode"
+	"github.com/directionless/photo-frame-server/pkg/photos"
 	"github.com/directionless/photo-frame-server/pkg/screens"
 )
 
@@ -21,6 +25,11 @@ import (
 var pageHTML string
 
 var page = template.Must(template.New("page").Parse(pageHTML))
+
+//go:embed sequence.html
+var sequenceHTML string
+
+var sequencePage = template.Must(template.New("sequence").Parse(sequenceHTML))
 
 // allDays is every day of the week, for the calendar toggle's window.
 const allDays cron.Days = 0x7f
@@ -34,6 +43,11 @@ const allDays cron.Days = 0x7f
 // with that view were scheduled (the frame's config is unchanged). It always answers
 // 200 so the page can read its headers; a frame-level 304 is reported in
 // X-Emulator-Status with an empty body.
+//
+// GET /emulator/{name}/sequence?etag=&orientation= shows the whole pass the
+// ETag is in, one thumbnail per screen with the current one outlined (400 if
+// the ETag does not decode); GET /emulator/{name}/sequence/screen takes the
+// same plus n=<screen index> and serves that screen's image.
 func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /emulator/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -117,5 +131,101 @@ func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 			w.Write(resp.Output.Body)
 		}
 	})
+	mux.HandleFunc("GET /emulator/{name}/sequence", func(w http.ResponseWriter, r *http.Request) {
+		f, ok := frames[r.PathValue("name")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		etag := r.URL.Query().Get("etag")
+		st := mode.DecodeETag(etag)
+		if !st.Valid {
+			http.Error(w, "etag does not decode", http.StatusBadRequest)
+			return
+		}
+		portrait := r.URL.Query().Get("orientation") == "portrait"
+		orientation := "landscape"
+		if portrait {
+			orientation = "portrait"
+		}
+		seq := f.Sequence(r.Context(), st, portrait)
+		data := sequenceView{Name: f.Name, Seed: fmt.Sprintf("%08x", seq.Seed), Shown: seq.Shown, Total: seq.Total,
+			Current: seq.Current, ETag: etag, Orientation: orientation}
+		for i, s := range seq.Screens {
+			// Relative to /emulator/{name}/sequence.
+			fig := figure{N: i, Src: "sequence/screen?" + url.Values{"etag": {etag}, "orientation": {orientation}, "n": {strconv.Itoa(i)}}.Encode()}
+			switch {
+			case i < seq.Current:
+				fig.Class = "seen"
+			case i == seq.Current:
+				fig.Class = "current"
+			}
+			for _, p := range s.Photos {
+				fig.Photos = append(fig.Photos, captionOf(seq.Seed, p))
+			}
+			data.Figures = append(data.Figures, fig)
+		}
+		for _, p := range seq.Skipped {
+			data.Skipped = append(data.Skipped, captionOf(seq.Seed, p))
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if err := sequencePage.Execute(w, data); err != nil {
+			slog.Warn("emulator sequence page", "frame", f.Name, "err", err)
+		}
+	})
+	mux.HandleFunc("GET /emulator/{name}/sequence/screen", func(w http.ResponseWriter, r *http.Request) {
+		f, ok := frames[r.PathValue("name")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		st := mode.DecodeETag(q.Get("etag"))
+		if !st.Valid {
+			http.Error(w, "etag does not decode", http.StatusBadRequest)
+			return
+		}
+		n, err := strconv.Atoi(q.Get("n"))
+		if err != nil {
+			http.Error(w, "n must be a screen number", http.StatusBadRequest)
+			return
+		}
+		out, err := f.SequenceScreen(r.Context(), st, q.Get("orientation") == "portrait", n)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", out.ContentType)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(out.Body)
+	})
 	return mux
+}
+
+// sequenceView is what the sequence page shows.
+type sequenceView struct {
+	Name, Seed, ETag, Orientation string
+	Shown, Total, Current         int
+	Figures                       []figure
+	Skipped                       []caption
+}
+
+// figure is one screen's thumbnail; Class is seen, current or empty.
+type figure struct {
+	N      int
+	Class  string
+	Src    string
+	Photos []caption
+}
+
+// caption is a photo's name, shortened because names are UUIDs, and its rank.
+type caption struct{ Name, Rank string }
+
+func captionOf(seed uint32, p photos.Photo) caption {
+	name := path.Base(p.Name)
+	if len(name) > 8 {
+		name = name[:8]
+	}
+	return caption{name, fmt.Sprintf("%08x", photos.Rank(seed, p))}
 }
