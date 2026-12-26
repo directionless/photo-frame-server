@@ -142,8 +142,12 @@ From `(seed, FitCur, MisfitCur)` and the current listing:
 2. `m1` is the misfit with the smallest rank above `MisfitCur`, and `m2` the
    next above `m1`. A pair is possible only if both exist; a lone `m1` is
    the odd misfit, and the misfit stream counts as done for the pass.
-3. If both a fit `f` and a pair exist, take whichever has the smaller rank
-   (`f` against `m1`). Otherwise take whichever exists.
+3. If both a fit `f` and a pair exist, toss a weighted coin: take the pair
+   with probability `pairsLeft / (pairsLeft + fitsLeft)`, where `fitsLeft`
+   is the number of fits ranked above `FitCur` and `pairsLeft` is half the
+   misfits ranked above `MisfitCur`, rounded down. The coin is
+   `hash32(seed, FitCur, MisfitCur)`, so the same state always tosses the
+   same way. Otherwise take whichever exists.
 4. Taking `f` sets `FitCur = rank(f)`, `LastMisfit = false`. Taking a pair
    shows `(m1, m2)` and sets `MisfitCur = rank(m2)`, `LastMisfit = true`.
 5. If neither exists, the pass is done: `Seed = nextSeed(Seed)`, both cursors
@@ -151,9 +155,15 @@ From `(seed, FitCur, MisfitCur)` and the current listing:
    seed), so a resent older ETag reaches the same new pass. If the new pass
    is empty too (no showable photos), the "No photos" screen as today.
 
-The misfit stream advances two photos per pair, so its cursor runs ahead and
-loses step 3 until the fits stream catches up. Both streams end at about the
-same time, and per screen a misfit is as likely to show as a fit.
+The coin makes the order of screens a uniformly random merge of the fits
+and the pairs, so per screen a misfit is as likely to show as a fit, however
+early the pass is cut short. (Comparing ranks does not: simulated with 59
+photos, 15 portrait, over the first 6 screens, taking the smaller of `f` and
+`m1` shows a portrait 1.33× as often as a landscape, as today; `f` against
+`m2` shows it 0.76× as often; the coin 0.93×, which is 14/15, the odd
+portrait skipped.) Both streams run out at about the same time. An album
+edit changes the counts and so the coin's weights from then on, but never
+moves a cursor, so it cannot repeat a photo.
 
 ### Ticks and re-show
 
