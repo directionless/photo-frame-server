@@ -214,21 +214,39 @@ func TestGarbageETag(t *testing.T) {
 }
 
 func TestFolderChangeKeepsPass(t *testing.T) {
-	f, dir := testFrame(t)
-	s := &Server{}
-	ctx := context.Background()
-	first := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 0, 2)})
-	second := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 2), IfNoneMatch: first.ETag})
-	writeJPEGs(t, dir, "d.jpg")
-	f.Photos = photos.NewPool(photos.NewFolder(dir)) // skip the listing cache
-	third := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(16, 0, 2), IfNoneMatch: second.ETag})
-	before, after := mode.DecodeETag(second.ETag), mode.DecodeETag(third.ETag)
-	if after.Seed != before.Seed || after.Fit <= before.Fit {
-		t.Errorf("after adding a photo: seed %08x fit %08x, was seed %08x fit %08x; want the same pass, further on",
-			after.Seed, after.Fit, before.Seed, before.Fit)
-	}
-	if third.Output.Content == first.Output.Content || third.Output.Content == second.Output.Content {
-		t.Error("a photo came round again within the pass")
+	// Photos are told apart by name, not by image: writeJPEGs colours by
+	// position in each call, so d.jpg looks the same as a.jpg. The order
+	// within a pass also differs between runs (fingerprints hold the temp
+	// path), so several seeds are tried.
+	for seed := uint32(1); seed <= 10; seed++ {
+		f, dir := testFrame(t)
+		s := &Server{}
+		ctx := context.Background()
+		start := mode.EncodeETag(mode.State{Mode: mode.Photo, Seed: seed, Valid: true, TicksThrough: at(14, 0, 0)})
+		first := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(14, 0, 2), IfNoneMatch: start})
+		second := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(15, 0, 2), IfNoneMatch: first.ETag})
+		writeJPEGs(t, dir, "d.jpg")
+		f.Photos = photos.NewPool(photos.NewFolder(dir)) // skip the listing cache
+		third := s.Serve(ctx, f, Request{Header: trigger("schedule"), Now: at(16, 0, 2), IfNoneMatch: second.ETag})
+		before, after := mode.DecodeETag(second.ETag), mode.DecodeETag(third.ETag)
+		if after.Seed != seed || before.Seed != seed || after.Fit <= before.Fit {
+			t.Errorf("seed %d: after adding a photo: seed %08x fit %08x, was seed %08x fit %08x; want the same pass, further on",
+				seed, after.Seed, after.Fit, before.Seed, before.Fit)
+		}
+		list, _ := f.Photos.List(ctx)
+		var shown []string
+		for _, r := range []Response{first, second, third} {
+			st := mode.DecodeETag(r.ETag)
+			sc, ok := photos.Current(list, photos.Cursor{Seed: st.Seed, Fit: st.Fit, Misfit: st.Misfit, LastMisfit: st.LastMisfit},
+				f.Device.Size, f.Misfit)
+			if !ok {
+				t.Fatalf("seed %d: no screen at %+v", seed, st)
+			}
+			shown = append(shown, sc.Photos[0].Name)
+		}
+		if shown[0] == shown[1] || shown[2] == shown[0] || shown[2] == shown[1] {
+			t.Errorf("seed %d: showed %v, a photo came round again within the pass", seed, shown)
+		}
 	}
 }
 
