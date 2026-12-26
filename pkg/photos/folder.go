@@ -1,5 +1,5 @@
-// Package photos lists photos from a frame's sources, picks the next one in a
-// shuffled order, and prepares it for a frame.
+// Package photos lists photos from a frame's sources, ranks them into passes,
+// and prepares them for a frame.
 package photos
 
 import (
@@ -176,8 +176,8 @@ func (f *Folder) List(context.Context) ([]Photo, error) {
 	return photos, nil
 }
 
-// mix is splitmix64's finalizer: it spreads small, adjacent seeds apart so
-// their shuffles are unrelated.
+// mix is splitmix64's finalizer: it spreads small, adjacent inputs apart, so
+// that ranks and seeds built from them are unrelated.
 func mix(x uint64) uint64 {
 	x ^= x >> 30
 	x *= 0xbf58476d1ce4e5b9

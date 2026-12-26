@@ -169,6 +169,12 @@ func Next(list []Photo, c Cursor, frame image.Point, m Misfit, limit int) []Scre
 // Current is the screen that c points at: the pair ending at rank c.Misfit if
 // c.LastMisfit, else the fit at rank c.Fit. It returns false if that rank is 0
 // or the photos are no longer in that stream.
+//
+// If the pair's first photo was deleted after the pair was shown, or a misfit
+// was added between the two, Current returns the pair made of the misfit now
+// just below c.Misfit, and that photo may have been shown earlier in the
+// pass. Re-showing the screen can then repeat one photo. This is rare and
+// accepted.
 func Current(list []Photo, c Cursor, frame image.Point, m Misfit) (Screen, bool) {
 	fits, misfits := streams(list, c.Seed, frame, m)
 	if c.LastMisfit {
@@ -206,4 +212,18 @@ func Pass(list []Photo, seed uint32, frame image.Point, m Misfit) []Screen {
 func Shown(list []Photo, c Cursor, frame image.Point, m Misfit) (shown, total int) {
 	fits, misfits := streams(list, c.Seed, frame, m)
 	return fits.after(c.Fit) + misfits.after(c.Misfit), len(fits) + len(misfits)
+}
+
+// Seen is the photos in either stream ranked at or below their cursor, fits
+// first, each in rank order.
+func Seen(list []Photo, c Cursor, frame image.Point, m Misfit) []Photo {
+	fits, misfits := streams(list, c.Seed, frame, m)
+	var out []Photo
+	for _, r := range fits[:fits.after(c.Fit)] {
+		out = append(out, r.p)
+	}
+	for _, r := range misfits[:misfits.after(c.Misfit)] {
+		out = append(out, r.p)
+	}
+	return out
 }

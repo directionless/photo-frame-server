@@ -57,7 +57,8 @@ frames:
     #   crop: centre-crop it to fill the screen (default)
     #   skip: leave it off this frame
     #   pair: show two of them together, each cropped to half the screen;
-    #         one with no partner left is shown alone, centre-cropped
+    #         with an odd number, one (a different one each pass) waits for
+    #         the next pass, and a lone one never shows: use crop for that
     # misfit: crop
     # Google Calendar "secret address in iCal format" URLs.
     calendars:

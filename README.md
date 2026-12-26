@@ -9,7 +9,9 @@ A small server for e-paper picture frames. It shows photos from a folder and
 switches to a calendar when you press the frame's button:
 
 - **Photos** change on a schedule (hourly, daily, or any cron rules), in a
-  shuffled order that shows every photo before repeating.
+  shuffled order that shows every photo once per pass before the next pass
+  reshuffles. Editing an album doesn't restart the pass, and a photo added
+  mid-pass shows later in this pass or in the next.
 - **Button**: photo → today's schedule → the week → the next photo. With
   only one button, pressing all the way round is how you skip a photo.
 - **Scheduled calendar**: frames can also show the calendar by themselves at
@@ -170,8 +172,9 @@ doesn't refer to are never read, so adding one doesn't restart anything.
   resizing and encoding).
 
   Upgrading: `photos` used to be a single path and is now a list, so
-  `photos: /path` becomes `photos:` followed by `- directory: /path`. Every
-  frame starts a fresh shuffle once after upgrading.
+  `photos: /path` becomes `photos:` followed by `- directory: /path`. The
+  shuffle changed too (the frame's place in a pass is kept differently), so
+  every frame starts one fresh shuffle once after upgrading to this version.
 - `photo_cache_dir` and `photo_cache_max_mb` (top level): a directory, shared
   by all frames, that keeps finished images so a repeat costs no download or
   resize, and the most space it may use in MB (default 500). Without
@@ -189,8 +192,9 @@ doesn't refer to are never read, so adding one doesn't restart anything.
   way, such as a portrait on a landscape frame: `crop` centre-crops it to
   fill the screen, `skip` leaves it off this frame, `pair` shows two of them
   together, each cropped to half the screen (side by side on a landscape
-  frame, stacked on a portrait one); a photo with no partner left is shown
-  alone, centre-cropped. A photo within 25% of the frame's shape is always
+  frame, stacked on a portrait one). With an odd number of such photos, one
+  (a different one each pass) waits for the next pass, and a lone one never
+  shows, so use `crop` for that. A photo within 25% of the frame's shape is always
   centre-cropped to fill the screen, and a photo that suits neither
   orientation, such as a square or a wide panorama, is shown whole on white
   bars. Default `crop`.
@@ -239,7 +243,10 @@ With `emulator: true`, `https://<server>/emulator/<name>` shows a frame in the
 browser with its button, a simulated clock ("Next scheduled wake", "+5 min")
 and a portrait switch. A "Calendar window" switch, with a today/week choice,
 acts as if a calendar window were scheduled all day, so you can try calendar
-mode without one in the config. It runs the same code path as a real frame. It has no
+mode without one in the config. `/emulator/<name>/sequence?etag=<ETag>`
+(the "Sequence" link, once the frame has an ETag) lays out the frame's whole
+pass as thumbnails, with the screens already shown dimmed and the current one
+outlined; `orientation=portrait|landscape` defaults to the ETag's. It runs the same code path as a real frame. It has no
 login; keep the server on your LAN.
 
 ## Running it

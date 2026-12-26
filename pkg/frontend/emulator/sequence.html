@@ -24,7 +24,7 @@
 <body>
 <header>
   <h1>{{.Name}} — sequence</h1>
-  <p class="stats">seed {{.Seed}} · shown {{.Shown}}/{{.Total}}{{if lt .Current 0}} · at the start of the pass{{end}}</p>
+  <p class="stats">seed {{.Seed}} · shown {{.Shown}}/{{.Total}}{{if .Start}} · at the start of the pass{{end}}</p>
   <form method="get">
     <input type="hidden" name="orientation" value="{{.Orientation}}">
     <label>ETag <input type="text" name="etag" value="{{.ETag}}" aria-label="ETag"></label>

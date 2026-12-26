@@ -143,19 +143,19 @@ func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 			http.Error(w, "etag does not decode", http.StatusBadRequest)
 			return
 		}
-		portrait := r.URL.Query().Get("orientation") == "portrait"
+		portrait := portraitOf(r.URL.Query(), st)
 		orientation := "landscape"
 		if portrait {
 			orientation = "portrait"
 		}
 		seq := f.Sequence(r.Context(), st, portrait)
 		data := sequenceView{Name: f.Name, Seed: fmt.Sprintf("%08x", seq.Seed), Shown: seq.Shown, Total: seq.Total,
-			Current: seq.Current, ETag: etag, Orientation: orientation}
+			Current: seq.Current, Start: seq.Start, ETag: etag, Orientation: orientation}
 		for i, s := range seq.Screens {
 			// Relative to /emulator/{name}/sequence.
 			fig := figure{N: i, Src: "sequence/screen?" + url.Values{"etag": {etag}, "orientation": {orientation}, "n": {strconv.Itoa(i)}}.Encode()}
 			switch {
-			case i < seq.Current:
+			case i < seq.Seen:
 				fig.Class = "seen"
 			case i == seq.Current:
 				fig.Class = "current"
@@ -191,7 +191,7 @@ func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 			http.Error(w, "n must be a screen number", http.StatusBadRequest)
 			return
 		}
-		out, err := f.SequenceScreen(r.Context(), st, q.Get("orientation") == "portrait", n)
+		out, err := f.SequenceScreen(r.Context(), st, portraitOf(q, st), n)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
@@ -207,6 +207,7 @@ func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 type sequenceView struct {
 	Name, Seed, ETag, Orientation string
 	Shown, Total, Current         int
+	Start                         bool
 	Figures                       []figure
 	Skipped                       []caption
 }
@@ -228,4 +229,13 @@ func captionOf(seed uint32, p photos.Photo) caption {
 		name = name[:8]
 	}
 	return caption{name, fmt.Sprintf("%08x", photos.Rank(seed, p))}
+}
+
+// portraitOf is the orientation a sequence request asks for: its orientation
+// parameter, or else the one the ETag's pass was ranked for.
+func portraitOf(q url.Values, st mode.State) bool {
+	if o := q.Get("orientation"); o != "" {
+		return o == "portrait"
+	}
+	return st.Portrait
 }

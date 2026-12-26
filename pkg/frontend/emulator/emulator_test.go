@@ -218,3 +218,15 @@ func TestEmulatorSequenceScreen(t *testing.T) {
 		t.Errorf("bad n: %d, want 400", rec.Code)
 	}
 }
+
+func TestPortraitOfDefaultsToTheETag(t *testing.T) {
+	for _, portrait := range []bool{false, true} {
+		st := mode.State{Portrait: portrait}
+		if got := portraitOf(url.Values{}, st); got != portrait {
+			t.Errorf("no orientation, state portrait=%v: got %v", portrait, got)
+		}
+		if portraitOf(url.Values{"orientation": {"portrait"}}, st) != true || portraitOf(url.Values{"orientation": {"landscape"}}, st) != false {
+			t.Errorf("an orientation parameter must win (state portrait=%v)", portrait)
+		}
+	}
+}
