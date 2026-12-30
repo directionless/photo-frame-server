@@ -31,6 +31,7 @@
   </p>
   <p><label><input type="checkbox" id="portrait"> Portrait</label> <label><input type="checkbox" id="lowbattery"> Low battery</label></p>
   <p><label><input type="checkbox" id="calendar"> Calendar window</label> <select id="calview" aria-label="Calendar window view"><option value="today">Today</option><option value="week">Week</option></select> <span id="busy">updating…</span></p>
+  {{if .FrameETag}}<p><a href="{{.Name}}/sequence" target="_blank">Frame's sequence</a> <span style="color:GrayText;font-size:14px">(the real frame's pass, from its last fetch)</span></p>{{end}}
   <p id="sequencep" hidden><a id="sequence" href="#" target="_blank">Sequence</a> <span style="color:GrayText;font-size:14px">(the whole pass, from this ETag)</span></p>
   <dl>
     <dt>Clock</dt><dd id="clock"></dd>

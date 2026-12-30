@@ -23,6 +23,14 @@ import (
 
 func testHandler(t *testing.T) http.Handler {
 	t.Helper()
+	h, _ := testServer(t)
+	return h
+}
+
+// testServer is testHandler and the esp32.Server behind it, to record a real
+// frame's fetches on.
+func testServer(t *testing.T) (http.Handler, *esp32.Server) {
+	t.Helper()
 	ny, _ := time.LoadLocation("America/New_York")
 	dir := t.TempDir()
 	var buf bytes.Buffer
@@ -40,7 +48,8 @@ func testHandler(t *testing.T) http.Handler {
 		Photos: photos.NewPool(photos.NewFolder(dir)),
 		Loc:    ny,
 	}
-	return Handler(&esp32.Server{}, map[string]*screens.Frame{"living-room": f})
+	s := &esp32.Server{}
+	return Handler(s, map[string]*screens.Frame{"living-room": f}), s
 }
 
 func get(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder {
@@ -189,6 +198,32 @@ func TestEmulatorSequencePage(t *testing.T) {
 	}
 	if rec := get(t, h, "/emulator/attic/sequence?"+q.Encode()); rec.Code != 404 {
 		t.Errorf("unknown frame: %d, want 404", rec.Code)
+	}
+}
+
+func TestEmulatorSequenceDefaultsToFramesLastETag(t *testing.T) {
+	h, s := testServer(t)
+	if rec := get(t, h, "/emulator/living-room/sequence"); rec.Code != 404 {
+		t.Errorf("no fetch yet: %d, want 404", rec.Code)
+	}
+	if strings.Contains(get(t, h, "/emulator/living-room").Body.String(), "Frame's sequence") {
+		t.Error("page links the frame's sequence before the frame fetched")
+	}
+	// The emulator's own wakes are not the frame's.
+	wake := get(t, h, wakeURL("timer", time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC), "", "landscape"))
+	if got := s.LastETag("living-room"); got != "" {
+		t.Errorf("emulator wake recorded %q", got)
+	}
+	s.RecordETag("living-room", wake.Header().Get("ETag"))
+	rec := get(t, h, "/emulator/living-room/sequence")
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if n := strings.Count(rec.Body.String(), `class="current"`); n != 1 {
+		t.Errorf("%d current figures, want 1", n)
+	}
+	if !strings.Contains(get(t, h, "/emulator/living-room").Body.String(), `href="living-room/sequence"`) {
+		t.Error("page lacks the frame's sequence link")
 	}
 }
 

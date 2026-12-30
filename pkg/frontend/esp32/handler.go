@@ -63,6 +63,7 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 		h := w.Header()
 		h.Set("ETag", resp.ETag)
 		h.Set("Cache-Control", "no-store")
+		s.RecordETag(name, resp.ETag)
 		metrics.Wakes.WithLabelValues(name, wake.String()).Inc()
 		if pct, ok := Battery(r.Header); ok {
 			metrics.Battery(name, pct, pct < LowBatteryPercent)
@@ -95,10 +96,11 @@ func Handler(s *Server, frames map[string]*screens.Frame, tokens map[string]stri
 			n, err = w.Write(resp.Output.Body)
 		}
 		// from is what the frame showed when it woke, to what it shows now;
-		// seed is the shuffle pass it is in, so a change of pass shows.
+		// seed is the shuffle pass it is in, so a change of pass shows; etag
+		// is the answer's, for the emulator's sequence page.
 		level := slog.LevelInfo
 		attrs := []any{"frame", name, "wake", wake, "from", fromScreen(prev), "to", resp.Screen,
-			"seed", fmt.Sprintf("%08x", next.Seed),
+			"seed", fmt.Sprintf("%08x", next.Seed), "etag", resp.ETag,
 			"status", resp.Status, "push", resp.ConfigPayload != "", "next_wake", resp.NextWake,
 			"sent", n, "took", time.Since(start).Round(time.Millisecond)}
 		attrs = append(attrs, frameReport(r.Header)...)

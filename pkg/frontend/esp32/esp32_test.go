@@ -357,7 +357,12 @@ func TestHandlerLogsTransition(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec.Header().Get("ETag")
 	}
-	get("rotate_button", get("schedule", ""))
+	srv := &Server{}
+	h = Handler(srv, map[string]*screens.Frame{"den": f}, map[string]string{"den": "sekrit"})
+	last := get("rotate_button", get("schedule", ""))
+	if got := srv.LastETag("den"); got != last {
+		t.Errorf("LastETag = %q, want the last answer's %q", got, last)
+	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 	var fetches []string
 	for _, l := range lines {
@@ -369,6 +374,9 @@ func TestHandlerLogsTransition(t *testing.T) {
 	for i, l := range fetches {
 		if !strings.Contains(l, " took=") {
 			t.Errorf("fetch %d: %q lacks took=", i, l)
+		}
+		if !strings.Contains(l, ` etag="\"v2.`) {
+			t.Errorf("fetch %d: %q lacks etag=", i, l)
 		}
 	}
 	if len(fetches) != len(want) {

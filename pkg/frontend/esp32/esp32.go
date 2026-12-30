@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/directionless/photo-frame-server/pkg/cron"
@@ -36,9 +37,25 @@ type Response struct {
 	NextWake      time.Time // when the frame will wake next, on the pushed schedule
 }
 
-// Server answers frame fetches. It keeps no state: the frame carries it in
-// its ETag.
-type Server struct{}
+// Server answers frame fetches. The frame carries its state in its ETag;
+// the server only remembers, in memory, the ETag of each frame's last fetch,
+// so the emulator can show a real frame's pass. A restart forgets them.
+// The zero Server is ready to use.
+type Server struct {
+	last sync.Map // frame name → ETag of its last fetch's answer
+}
+
+// RecordETag remembers etag as the answer to frame's latest fetch.
+func (s *Server) RecordETag(frame, etag string) { s.last.Store(frame, etag) }
+
+// LastETag is the ETag of frame's latest fetch, or "" if it hasn't fetched
+// since the server started.
+func (s *Server) LastETag(frame string) string {
+	if v, ok := s.last.Load(frame); ok {
+		return v.(string)
+	}
+	return ""
+}
 
 // WakeFromHeader reads X-Rotation-Trigger: rotate_button and api (the web
 // UI's rotate, or a script) are a press; schedule, a missing header and any

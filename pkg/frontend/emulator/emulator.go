@@ -46,7 +46,9 @@ const allDays cron.Days = 0x7f
 //
 // GET /emulator/{name}/sequence?etag=&orientation= shows the whole pass the
 // ETag is in, one thumbnail per screen with the current one outlined (400 if
-// the ETag does not decode); GET /emulator/{name}/sequence/screen takes the
+// the ETag does not decode). Without etag it uses the ETag of the real
+// frame's last fetch, and answers 404 if it hasn't fetched since the server
+// started. GET /emulator/{name}/sequence/screen takes the
 // same plus n=<screen index> and serves that screen's image.
 func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 	mux := http.NewServeMux()
@@ -59,9 +61,10 @@ func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if err := page.Execute(w, struct {
-			Name string
-			W, H int
-		}{f.Name, f.Device.Size.X, f.Device.Size.Y}); err != nil {
+			Name      string
+			W, H      int
+			FrameETag bool
+		}{f.Name, f.Device.Size.X, f.Device.Size.Y, s.LastETag(f.Name) != ""}); err != nil {
 			slog.Warn("emulator page", "frame", f.Name, "err", err)
 		}
 	})
@@ -138,6 +141,12 @@ func Handler(s *esp32.Server, frames map[string]*screens.Frame) http.Handler {
 			return
 		}
 		etag := r.URL.Query().Get("etag")
+		if etag == "" {
+			if etag = s.LastETag(f.Name); etag == "" {
+				http.Error(w, "no etag given, and the frame hasn't fetched since the server started", http.StatusNotFound)
+				return
+			}
+		}
 		st := mode.DecodeETag(etag)
 		if !st.Valid {
 			http.Error(w, "etag does not decode", http.StatusBadRequest)

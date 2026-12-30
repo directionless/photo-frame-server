@@ -246,7 +246,11 @@ acts as if a calendar window were scheduled all day, so you can try calendar
 mode without one in the config. `/emulator/<name>/sequence?etag=<ETag>`
 (the "Sequence" link, once the frame has an ETag) lays out the frame's whole
 pass as thumbnails, with the screens already shown dimmed and the current one
-outlined; `orientation=portrait|landscape` defaults to the ETag's. It runs the same code path as a real frame. It has no
+outlined; `orientation=portrait|landscape` defaults to the ETag's. Without
+`etag` it shows the real frame's pass, from the ETag of its last fetch (the
+"Frame's sequence" link). The server keeps that only in memory, so after a
+restart it waits for the frame's next fetch. Each `frame fetch` log line
+also carries the answer's `etag`. It runs the same code path as a real frame. It has no
 login; keep the server on your LAN.
 
 ## Running it
